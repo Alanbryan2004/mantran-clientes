@@ -181,22 +181,37 @@ export function ProcessamentoShopee({
   const carregarDados = useCallback(async (q = quinzena, m = mes, a = ano, showLoader = false) => {
     if (showLoader) setIsRefreshing(true)
     try {
-      // 1. Consulta 100% direta ao SQL Server (dbSuporte)
-      const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`)
-      if (res.ok) {
-        const data = await res.json()
-        if (data.ok) {
-          if (Array.isArray(data.clientes) && data.clientes.length > 0) {
-            setClientesShopee(data.clientes)
-          }
-          if (Array.isArray(data.bases) && data.bases.length > 0) {
-            setBases(data.bases)
-          }
-          setProcessamentosDB(data.processamentos || [])
-          setFonteConexao('SQL_SERVER')
-          setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-          return
+      // 1. Tentar serviço direto SQL Server (127.0.0.1:3333) se disponível
+      let data: any = null
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 2500)
+        const resLocal = await fetch(`http://127.0.0.1:3333/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`, { signal: ctrl.signal })
+        clearTimeout(tid)
+        if (resLocal.ok) {
+          data = await resLocal.json()
         }
+      } catch (_) {}
+
+      // 2. Se local não respondeu, consultar rota /api/shopee-dados-sql
+      if (!data || !data.ok) {
+        const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`)
+        if (res.ok) {
+          data = await res.json()
+        }
+      }
+
+      if (data && data.ok) {
+        if (Array.isArray(data.clientes) && data.clientes.length > 0) {
+          setClientesShopee(data.clientes)
+        }
+        if (Array.isArray(data.bases) && data.bases.length > 0) {
+          setBases(data.bases)
+        }
+        setProcessamentosDB(data.processamentos || [])
+        setFonteConexao('SQL_SERVER')
+        setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+        return
       }
       throw new Error('Falha ao obter dados do SQL Server')
     } catch (errSql) {

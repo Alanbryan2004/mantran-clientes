@@ -127,11 +127,61 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       bases
     })
   } catch (err: any) {
-    console.error('Erro ao consultar SQL Server dbSuporte:', err)
-    res.status(500).json({
-      ok: false,
-      erro: err.message || 'Erro ao conectar no SQL Server dbSuporte'
-    })
+    console.warn('Erro ao conectar diretamente no SQL Server dbSuporte via Vercel (firewall AWS/IP restrito):', err.message)
+    // Fallback gracioso para Supabase na nuvem quando Vercel não possui IP liberado no firewall do SQL Server
+    try {
+      const { createClient } = await import('@supabase/supabase-js')
+      const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://dnrlcidwgkwfsivlqtba.supabase.co'
+      const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ZCYndadkUgmhVx7FdDxdJA_KeooUPsk'
+      const supabase = createClient(supabaseUrl, supabaseKey)
+
+      const { quinzena, mes, ano } = req.query
+      let qBuilder = supabase.from('shopee_processamentos').select('*')
+      if (quinzena && mes && ano) {
+        qBuilder = qBuilder.eq('quinzena', Number(quinzena)).eq('mes', Number(mes)).eq('ano', Number(ano))
+      }
+
+      const [resProc, resCli, resBases] = await Promise.all([
+        qBuilder,
+        supabase.from('clientes').select('id, nome_empresa, tipo, processos_shopee').eq('tipo', 'SHOPEE'),
+        supabase.from('bases').select('id, nome_base, cliente_id')
+      ])
+
+      const clientes = (resCli.data || []).map((c: any) => ({
+        ...c,
+        id: c.id ? String(c.id).toLowerCase() : c.id,
+        processos_shopee: Array.isArray(c.processos_shopee) ? c.processos_shopee : []
+      }))
+
+      const bases = (resBases.data || []).map((b: any) => ({
+        ...b,
+        id: b.id ? String(b.id).toLowerCase() : b.id,
+        cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
+      }))
+
+      const processamentos = (resProc.data || []).map((p: any) => ({
+        ...p,
+        id: p.id ? String(p.id).toLowerCase() : p.id,
+        transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id
+      }))
+
+      res.status(200).json({
+        ok: true,
+        fonte: 'Supabase (Sincronizado)',
+        totalProcessamentos: processamentos.length,
+        totalClientes: clientes.length,
+        totalBases: bases.length,
+        processamentos,
+        clientes,
+        bases
+      })
+    } catch (fallbackErr: any) {
+      console.error('Erro no fallback do Supabase:', fallbackErr)
+      res.status(500).json({
+        ok: false,
+        erro: fallbackErr.message || 'Erro ao consultar base de dados'
+      })
+    }
   } finally {
     if (pool) {
       try {
