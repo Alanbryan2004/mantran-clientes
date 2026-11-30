@@ -29,6 +29,7 @@ dist-ssr
 mantranwebapi/
 mantranwebapi
 scratch/
+~$*
 *.zip
 *.apk
 MantranClientes.apk

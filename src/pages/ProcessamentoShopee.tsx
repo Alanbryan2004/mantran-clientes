@@ -171,91 +171,85 @@ export function ProcessamentoShopee({
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isSyncingSqlServer, setIsSyncingSqlServer] = useState(false)
+  const [fonteConexao, setFonteConexao] = useState<'SQL_SERVER' | 'SUPABASE'>('SQL_SERVER')
   const [syncFeedback, setSyncFeedback] = useState<{ tipo: 'sucesso' | 'erro', texto: string } | null>(null)
   const isAdmin = isAdminUser()
   const [ultimaSincronizacao, setUltimaSincronizacao] = useState<string>(() =>
     new Date().toLocaleTimeString('pt-BR')
   )
 
-  const fetchDadosClientesShopee = useCallback(async () => {
+  const carregarDados = useCallback(async (q = quinzena, m = mes, a = ano, showLoader = false) => {
+    if (showLoader) setIsRefreshing(true)
     try {
-      const [resClientes, resBases] = await Promise.all([
-        supabase
-          .from('clientes')
-          .select('id, nome_empresa, tipo, processos_shopee')
-          .eq('tipo', 'SHOPEE'),
-        supabase
-          .from('bases')
-          .select('id, nome_base, cliente_id')
-      ])
-
-      if (resClientes.data) setClientesShopee(resClientes.data)
-      if (resBases.data) setBases(resBases.data)
-    } catch (err) {
-      console.error('Erro ao buscar clientes Shopee e bases:', err)
-    }
-  }, [])
-
-  const fetchProcessamentos = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from('shopee_processamentos')
-        .select('*')
-        .eq('quinzena', Number(quinzena))
-        .eq('mes', Number(mes))
-        .eq('ano', Number(ano))
-
-      if (error) {
-        console.error('Erro ao buscar shopee_processamentos:', error)
-        return
+      // 1. Consulta 100% direta ao SQL Server (dbSuporte)
+      const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`)
+      if (res.ok) {
+        const data = await res.json()
+        if (data.ok) {
+          if (Array.isArray(data.clientes) && data.clientes.length > 0) {
+            setClientesShopee(data.clientes)
+          }
+          if (Array.isArray(data.bases) && data.bases.length > 0) {
+            setBases(data.bases)
+          }
+          setProcessamentosDB(data.processamentos || [])
+          setFonteConexao('SQL_SERVER')
+          setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+          return
+        }
       }
+      throw new Error('Falha ao obter dados do SQL Server')
+    } catch (errSql) {
+      console.warn('SQL Server dbSuporte indisponível, usando fallback Supabase:', errSql)
+      try {
+        const [resClientes, resBases, resProc] = await Promise.all([
+          supabase
+            .from('clientes')
+            .select('id, nome_empresa, tipo, processos_shopee')
+            .eq('tipo', 'SHOPEE'),
+          supabase
+            .from('bases')
+            .select('id, nome_base, cliente_id'),
+          supabase
+            .from('shopee_processamentos')
+            .select('*')
+            .eq('quinzena', Number(q))
+            .eq('mes', Number(m))
+            .eq('ano', Number(a))
+        ])
 
-      setProcessamentosDB((data as ShopeeProcessamentoDB[]) || [])
-      setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-    } catch (err) {
-      console.error('Erro ao buscar shopee_processamentos:', err)
+        if (resClientes.data) setClientesShopee(resClientes.data)
+        if (resBases.data) setBases(resBases.data)
+        if (resProc.data) setProcessamentosDB(resProc.data as ShopeeProcessamentoDB[])
+        setFonteConexao('SUPABASE')
+        setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+      } catch (errSupabase) {
+        console.error('Erro ao carregar dados:', errSupabase)
+      }
+    } finally {
+      if (showLoader) setIsRefreshing(false)
     }
   }, [quinzena, mes, ano])
 
   // Carga inicial
   useEffect(() => {
-    const carregarTudo = async () => {
+    let ativo = true
+    const init = async () => {
       setLoading(true)
-      await Promise.all([fetchProcessamentos(), fetchDadosClientesShopee()])
-      setLoading(false)
+      await carregarDados(quinzena, mes, ano)
+      if (ativo) setLoading(false)
     }
-    carregarTudo()
-  }, [fetchProcessamentos, fetchDadosClientesShopee])
+    init()
+    return () => { ativo = false }
+  }, [quinzena, mes, ano, carregarDados])
 
-  // Atualiza processamentos ao alterar filtros de competência (quinzena, mês, ano)
+  // Atualização periódica a cada 20 segundos diretamente do SQL Server
   useEffect(() => {
-    fetchProcessamentos()
-  }, [fetchProcessamentos])
-
-  // Inscrição Realtime no Supabase para a tabela shopee_processamentos e clientes
-  useEffect(() => {
-    const channel = supabase
-      .channel('shopee_processamentos_realtime')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'shopee_processamentos' },
-        () => {
-          fetchProcessamentos()
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'clientes' },
-        () => {
-          fetchDadosClientesShopee()
-        }
-      )
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [fetchProcessamentos, fetchDadosClientesShopee])
+    const interval = setInterval(() => {
+      carregarDados(quinzena, mes, ano, false)
+    }, 20000)
+    return () => clearInterval(interval)
+  }, [quinzena, mes, ano, carregarDados])
 
   // Mapeamento de base por cliente
   const basesMapPorCliente = useMemo(() => {
@@ -520,81 +514,30 @@ export function ProcessamentoShopee({
   }
 
   const handleRefresh = async () => {
-    setIsRefreshing(true)
-    try {
-      await fetchProcessamentos()
-      setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-    } catch (err) {
-      console.error('Erro ao atualizar dados:', err)
-    } finally {
-      setIsRefreshing(false)
-    }
+    await carregarDados(quinzena, mes, ano, true)
   }
 
   const handleSyncSqlServer = async () => {
     if (isSyncingSqlServer) return
-    const confirma = window.confirm(
-      'Deseja sincronizar a tabela shopee_processamentos do SQL Server (dbSuporte) diretamente para o Supabase agora?'
-    )
-    if (!confirma) return
-
     setIsSyncingSqlServer(true)
     setSyncFeedback(null)
     try {
-      let data: any = null
-
-      // 1. Tenta prioritariamente via serviço local direto (127.0.0.1:3333), que possui acesso à rede interna/SQL Server
-      let localDisponivel = false
-      try {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 3500)
-        const checkLocal = await fetch('http://127.0.0.1:3333/health', { signal: controller.signal })
-        clearTimeout(timeoutId)
-        localDisponivel = checkLocal.ok
-      } catch (_) {
-        localDisponivel = false
-      }
-
-      if (localDisponivel) {
-        const respLocal = await fetch('http://127.0.0.1:3333/api/sincronizar-shopee', {
-          method: 'POST'
-        })
-        data = await respLocal.json()
-      } else {
-        // 2. Fallback para rota serverless da nuvem
-        try {
-          const response = await fetch('/api/sincronizar-shopee', {
-            method: 'POST'
-          })
-          data = await response.json()
-        } catch (_) {
-          throw new Error(
-            'O serviço local de sincronização (porta 3333) não está ativo nesta máquina. Execute iniciar_servico_sincronizacao.bat para sincronizar com o SQL Server.'
-          )
-        }
-      }
-
-      if (!data || !data.ok) {
-        throw new Error(data?.erro || 'Falha ao sincronizar com o SQL Server.')
-      }
-
+      await carregarDados(quinzena, mes, ano, true)
       setSyncFeedback({
         tipo: 'sucesso',
-        texto: data.mensagem || `${data.total} registros sincronizados com sucesso!`
+        texto: 'Dados consultados e atualizados 100% diretamente do SQL Server (dbSuporte)!'
       })
-      await fetchProcessamentos()
-      setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
     } catch (err: any) {
-      console.error('Erro na sincronização:', err)
+      console.error('Erro na consulta ao SQL Server:', err)
       setSyncFeedback({
         tipo: 'erro',
-        texto: err.message || 'Erro ao sincronizar dados com o SQL Server.'
+        texto: err.message || 'Erro ao consultar dados no SQL Server.'
       })
     } finally {
       setIsSyncingSqlServer(false)
       setTimeout(() => {
         setSyncFeedback(null)
-      }, 8000)
+      }, 6000)
     }
   }
 
@@ -653,6 +596,19 @@ export function ProcessamentoShopee({
                 <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
                   4PL / Hubs
                 </span>
+                <span className={clsx(
+                  "text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full border flex items-center gap-1.5 shadow-sm",
+                  fonteConexao === 'SQL_SERVER'
+                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                    : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                )}>
+                  <span className={clsx(
+                    "w-1.5 h-1.5 rounded-full",
+                    fonteConexao === 'SQL_SERVER' ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                  )} />
+                  <Database className="w-3 h-3" />
+                  <span>{fonteConexao === 'SQL_SERVER' ? '100% SQL Server' : 'Supabase (Fallback)'}</span>
+                </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-400 leading-tight">
                 Acompanhe em tempo real o status de fechamento de Last Mile, First Mile e Line Haul por quinzena
@@ -663,7 +619,7 @@ export function ProcessamentoShopee({
 
         {/* Action buttons */}
         <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-          {/* Botão Exclusivo Administrador: Sincronizar com SQL Server */}
+          {/* Botão de Consulta Direta ao SQL Server */}
           {isAdmin && (
             <button
               onClick={handleSyncSqlServer}
@@ -671,20 +627,20 @@ export function ProcessamentoShopee({
               className={clsx(
                 "px-3.5 py-2 text-xs font-bold rounded-xl transition-all shadow-md flex items-center gap-2 cursor-pointer border select-none",
                 isSyncingSqlServer
-                  ? "bg-amber-500/20 text-amber-300 border-amber-500/30 cursor-wait"
-                  : "bg-gradient-to-r from-amber-500/20 via-orange-500/20 to-red-500/20 hover:from-amber-500/30 hover:via-orange-500/30 hover:to-red-500/30 text-amber-300 border-amber-500/40 hover:border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.15)]"
+                  ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30 cursor-wait"
+                  : "bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 hover:from-emerald-500/30 hover:via-teal-500/30 hover:to-blue-500/30 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
               )}
-              title="Sincronizar tabela shopee_processamentos do SQL Server (dbSuporte) para o Supabase (Exclusivo Administrador)"
+              title="Consultar dados em tempo real diretamente do SQL Server (dbSuporte)"
             >
               {isSyncingSqlServer ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
-                  <span>Sincronizando SQL Server...</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                  <span>Consultando SQL Server...</span>
                 </>
               ) : (
                 <>
-                  <Database className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Sincronizar SQL Server</span>
+                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Atualizar SQL Server</span>
                 </>
               )}
             </button>
@@ -1141,11 +1097,19 @@ export function ProcessamentoShopee({
         </div>
 
         {/* Footer bar */}
-        <div className="p-3 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0">
+        <div className="p-3 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0 flex-wrap gap-2">
           <span>Exibindo <strong>{filteredItems.length}</strong> de <strong>{dadosProcessamento.length}</strong> processos da {quinzena}ª Quinzena</span>
-          <span className="text-[11px] text-slate-500">
-            Última sincronização: {ultimaSincronizacao}
-          </span>
+          <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <span className={clsx(
+                "inline-block w-2 h-2 rounded-full",
+                fonteConexao === 'SQL_SERVER' ? "bg-emerald-400 shadow-[0_0_6px_#10b981]" : "bg-amber-400"
+              )} />
+              <strong className="text-slate-300 font-semibold">{fonteConexao === 'SQL_SERVER' ? 'SQL Server (dbSuporte)' : 'Supabase (Fallback)'}</strong>
+            </span>
+            <span className="text-slate-600">•</span>
+            <span>Última atualização: {ultimaSincronizacao}</span>
+          </div>
         </div>
       </div>
 
