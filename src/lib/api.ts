@@ -4066,6 +4066,46 @@ export const api = {
     }
   },
 
+  // Helper para consulta direta ao SQL Server (dbSuporte) para Tickets
+  async _fetchTicketsSql(action: string, options?: { id?: string; method?: string; body?: any }): Promise<any> {
+    const method = options?.method || 'GET'
+    const idQuery = options?.id ? `&id=${encodeURIComponent(options.id)}` : ''
+    const payload = options?.body ? JSON.stringify(options.body) : undefined
+    const headers = { 'Content-Type': 'application/json' }
+
+    // 1. Tentar serviço direto SQL Server local (porta 3333)
+    try {
+      const ctrl = new AbortController()
+      const tid = setTimeout(() => ctrl.abort(), 2500)
+      const res = await fetch(`http://127.0.0.1:3333/api/tickets-sql?action=${action}${idQuery}`, {
+        method,
+        headers,
+        body: payload,
+        signal: ctrl.signal
+      })
+      clearTimeout(tid)
+      if (res.ok) {
+        const data = await res.json()
+        if (data.ok) return data
+      }
+    } catch (_) {}
+
+    // 2. Se local não respondeu, tentar rota da API (/api/tickets-sql)
+    try {
+      const res = await fetch(`/api/tickets-sql?action=${action}${idQuery}`, {
+        method,
+        headers,
+        body: payload
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data.ok) return data
+      }
+    } catch (_) {}
+
+    return null
+  },
+
   // --- Tickets: Cadastros auxiliares (tipos, classificações, grupos, departamentos) ---
   async getTicketCadastros(): Promise<{
     tipos: TicketCadastro[]
@@ -4073,6 +4113,10 @@ export const api = {
     grupos: TicketCadastro[]
     departamentos: TicketCadastro[]
   }> {
+    const sqlData = await this._fetchTicketsSql('getCadastros')
+    if (sqlData?.cadastros) {
+      return sqlData.cadastros
+    }
     const carregar = async (tabela: string): Promise<TicketCadastro[]> => {
       try {
         const { data } = await supabase.from(tabela).select('*').order('nome')
@@ -4283,6 +4327,10 @@ export const api = {
 
   // --- Tickets (Chamados de Suporte) ---
   async getTickets(): Promise<Ticket[]> {
+    const sqlData = await this._fetchTicketsSql('getAll')
+    if (Array.isArray(sqlData?.tickets) && sqlData.tickets.length > 0) {
+      return sqlData.tickets
+    }
     const { data, error } = await supabase
       .from('tickets')
       .select('*')
@@ -4293,6 +4341,10 @@ export const api = {
   },
 
   async getTicketById(id: string): Promise<Ticket & { mensagens: TicketMensagem[]; anexos: TicketAnexo[] }> {
+    const sqlData = await this._fetchTicketsSql('getTicketById', { id })
+    if (sqlData?.ticket) {
+      return sqlData.ticket
+    }
     const [{ data: ticket, error: e1 }, { data: mensagens, error: e2 }, { data: anexos, error: e3 }] = await Promise.all([
       supabase.from('tickets').select('*').eq('id', id).single(),
       supabase.from('ticket_mensagens').select('*').eq('ticket_id', id).order('created_at', { ascending: true }),
@@ -4305,6 +4357,10 @@ export const api = {
   },
 
   async createTicket(payload: Partial<Ticket>): Promise<Ticket> {
+    const resSql = await this._fetchTicketsSql('createTicket', { method: 'POST', body: { action: 'createTicket', payload } })
+    if (resSql?.ticket) {
+      return resSql.ticket
+    }
     const { data, error } = await supabase
       .from('tickets')
       .insert({
@@ -4338,6 +4394,7 @@ export const api = {
   },
 
   async updateTicket(id: string, updates: Partial<Ticket>): Promise<boolean> {
+    await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
     const { error } = await supabase
       .from('tickets')
       .update({ ...updates, updated_at: new Date().toISOString() })
@@ -4549,6 +4606,10 @@ export const api = {
 
   // --- Tickets: Contatos (solicitantes) ---
   async getContatos(): Promise<TicketContato[]> {
+    const sqlData = await this._fetchTicketsSql('getContatos')
+    if (Array.isArray(sqlData?.contatos) && sqlData.contatos.length > 0) {
+      return sqlData.contatos
+    }
     const { data, error } = await supabase
       .from('ticket_contatos')
       .select('*')
@@ -4588,6 +4649,10 @@ export const api = {
   },
 
   async createContato(payload: Partial<TicketContato>): Promise<TicketContato> {
+    const resSql = await this._fetchTicketsSql('createContato', { method: 'POST', body: { action: 'createContato', payload } })
+    if (resSql?.contato) {
+      return resSql.contato
+    }
     const { data, error } = await supabase
       .from('ticket_contatos')
       .insert({
@@ -4609,6 +4674,7 @@ export const api = {
   },
 
   async updateContato(id: string, updates: Partial<TicketContato>): Promise<boolean> {
+    await this._fetchTicketsSql('updateContato', { method: 'POST', body: { action: 'updateContato', id, updates } })
     const { error } = await supabase
       .from('ticket_contatos')
       .update({ ...updates, updated_at: new Date().toISOString() })

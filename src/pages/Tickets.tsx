@@ -46,7 +46,8 @@ import {
   Phone,
   MessageCircle,
   Copy,
-  Pencil
+  Pencil,
+  Database
 } from 'lucide-react'
 import clsx from 'clsx'
 import {
@@ -671,7 +672,13 @@ function TicketsAgente() {
               <TicketIcon className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">Tickets</h1>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
+                <span>Tickets</span>
+                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
+                  <Database className="w-3 h-3 text-emerald-600" />
+                  100% SQL Server
+                </span>
+              </h1>
               <p className="text-[11px] sm:text-xs text-slate-500">{naoResolvidos} chamado(s) em aberto</p>
             </div>
           </div>
@@ -1631,7 +1638,13 @@ function TicketsNavRail({ aberto, onToggle, view, onSelect }: {
           <div className="absolute inset-0 z-30 bg-slate-900/5" onClick={onToggle} />
           <div className="absolute left-0 top-16 z-40 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-2 animate-[fadeIn_.12s_ease-out]">
             <div className="flex items-center justify-between px-2 py-1.5 mb-1">
-              <span className="text-xs font-black uppercase tracking-wide text-slate-400">Navegação</span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black uppercase tracking-wide text-slate-400">Navegação</span>
+                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1 shadow-xs" title="Conectado ao SQL Server (dbSuporte)">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  SQL Server
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={onToggle}
@@ -1771,7 +1784,13 @@ function PainelControleView({ tickets, agentes, tecnicos, loading }: {
           <LayoutDashboard className="w-5 h-5" />
         </div>
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">Painel de Controle</h1>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
+            <span>Painel de Controle</span>
+            <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
+              <Database className="w-3 h-3 text-emerald-600" />
+              100% SQL Server
+            </span>
+          </h1>
           <p className="text-[11px] sm:text-xs text-slate-500">Visão geral dos chamados</p>
         </div>
       </div>
@@ -2279,7 +2298,13 @@ function ContatosView({ clientes, leoEmpresas = [], grupos, emailsFuncionarios, 
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">Contatos</h1>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
+                <span>Contatos</span>
+                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
+                  <Database className="w-3 h-3 text-emerald-600" />
+                  100% SQL Server
+                </span>
+              </h1>
               <p className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
                 <span>{contatos.length} contato(s) cadastrado(s)</span>
                 {qtdSemEmpresa > 0 && (
@@ -3911,7 +3936,13 @@ function EmpresasView({ clientes, leoEmpresas, contatos, tickets, emailsFunciona
               <Building2 className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">Empresas</h1>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
+                <span>Empresas</span>
+                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
+                  <Database className="w-3 h-3 text-emerald-600" />
+                  100% SQL Server
+                </span>
+              </h1>
               <p className="text-[11px] sm:text-xs text-slate-500">{linhas.length} empresa(s) • {totalAtivas} ativa(s)</p>
             </div>
           </div>
@@ -5167,7 +5198,13 @@ function AdminCadastrosView({ cadastros, onChange }: {
           <Settings className="w-5 h-5" />
         </div>
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">Admin</h1>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
+            <span>Admin</span>
+            <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
+              <Database className="w-3 h-3 text-emerald-600" />
+              100% SQL Server
+            </span>
+          </h1>
           <p className="text-[11px] sm:text-xs text-slate-500">Configurações e cadastros do sistema de tickets</p>
         </div>
       </div>
