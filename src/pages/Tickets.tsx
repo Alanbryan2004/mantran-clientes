@@ -47,7 +47,8 @@ import {
   MessageCircle,
   Copy,
   Pencil,
-  Database
+  Database,
+  RefreshCw
 } from 'lucide-react'
 import clsx from 'clsx'
 import {
@@ -244,13 +245,50 @@ function TicketsAgente() {
   const [empresaFiltro, setEmpresaFiltro] = useState<string>('TODAS')
   const [tecnicoFiltro, setTecnicoFiltro] = useState<string>('TODOS')
   const [novoAberto, setNovoAberto] = useState(false)
-  // Mesclagem em lote pela lista
-  const [modoMesclar, setModoMesclar] = useState(false)
-  const [selecionadosMerge, setSelecionadosMerge] = useState<Set<string>>(new Set())
+  // Seleção de tickets e ações em lote (Atribuir, Fechar, Atualização em massa, Mesclar, Excluir, SPAM)
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set())
+  const [menuMaisAberto, setMenuMaisAberto] = useState(false)
+  const menuMaisRef = useRef<HTMLDivElement>(null)
+
+  // Modais de ações em lote
+  const [atribuirModalAberto, setAtribuirModalAberto] = useState(false)
+  const [atribuirAgenteId, setAtribuirAgenteId] = useState('MANTER')
+  const [atribuirTecnicoId, setAtribuirTecnicoId] = useState('MANTER')
+  const [atribuindo, setAtribuindo] = useState(false)
+
+  const [massaModalAberto, setMassaModalAberto] = useState(false)
+  const [massaStatus, setMassaStatus] = useState('')
+  const [massaPrioridade, setMassaPrioridade] = useState('')
+  const [massaAgenteId, setMassaAgenteId] = useState('')
+  const [massaTecnicoId, setMassaTecnicoId] = useState('')
+  const [massaTipoId, setMassaTipoId] = useState('')
+  const [massaGrupoId, setMassaGrupoId] = useState('')
+  const [massaDepartamentoId, setMassaDepartamentoId] = useState('')
+  const [atualizandoMassa, setAtualizandoMassa] = useState(false)
+
+  const [confirmExcluirAberto, setConfirmExcluirAberto] = useState(false)
+  const [excluindoEmLote, setExcluindoEmLote] = useState(false)
+
+  // Mesclagem de chamados
   const [mergeListaAberto, setMergeListaAberto] = useState(false)
   const [mergeListaPrincipalId, setMergeListaPrincipalId] = useState('')
   const [mergeListaAddCc, setMergeListaAddCc] = useState(false)
   const [mesclandoLista, setMesclandoLista] = useState(false)
+
+  // Fecha menu 3 pontinhos ao clicar fora
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (menuMaisRef.current && !menuMaisRef.current.contains(e.target as Node)) {
+        setMenuMaisAberto(false)
+      }
+    }
+    if (menuMaisAberto) {
+      document.addEventListener('mousedown', handleClickOutside)
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+    }
+  }, [menuMaisAberto])
   // Barra flutuante de navegação (estilo Freshdesk): view atual + expandido
   const [view, setView] = useState<'painel' | 'tickets' | 'contatos' | 'empresas' | 'admin'>('tickets')
   // Link direto para uma aba (ex.: notificação de novo cadastro abre /tickets?view=contatos&novos=1)
@@ -520,37 +558,218 @@ function TicketsAgente() {
     }
   }
 
-  // ---- Mesclagem em lote pela lista ----
-  const alternarModoMesclar = () => {
-    setModoMesclar(v => {
-      if (v) setSelecionadosMerge(new Set()) // ao sair do modo, limpa seleção
-      return !v
-    })
-  }
-
-  const alternarSelecaoMerge = (id: string) => {
-    setSelecionadosMerge(prev => {
+  // ---- Seleção individual e mestre ----
+  const alternarSelecao = (id: string) => {
+    setSelecionados(prev => {
       const novo = new Set(prev)
       if (novo.has(id)) novo.delete(id); else novo.add(id)
       return novo
     })
   }
 
-  const abrirConfirmMerge = () => {
-    if (selecionadosMerge.size < 2) {
+  const todosPaginaSelecionados = useMemo(() => {
+    if (ticketsPagina.length === 0) return false
+    return ticketsPagina.every(t => selecionados.has(t.id))
+  }, [ticketsPagina, selecionados])
+
+  const algunsPaginaSelecionados = useMemo(() => {
+    if (todosPaginaSelecionados) return false
+    return ticketsPagina.some(t => selecionados.has(t.id))
+  }, [ticketsPagina, selecionados, todosPaginaSelecionados])
+
+  const alternarSelecionarTodosPagina = () => {
+    setSelecionados(prev => {
+      const novo = new Set(prev)
+      if (todosPaginaSelecionados) {
+        ticketsPagina.forEach(t => novo.delete(t.id))
+      } else {
+        ticketsPagina.forEach(t => novo.add(t.id))
+      }
+      return novo
+    })
+  }
+
+  // ---- Ações em lote ----
+  const executarAtribuirEmMassa = async () => {
+    if (selecionados.size === 0) return
+    if (atribuirAgenteId === 'MANTER' && atribuirTecnicoId === 'MANTER') {
+      alert('Selecione ao menos um Agente ou Técnico para atualizar.')
+      return
+    }
+    setAtribuindo(true)
+    try {
+      const updates: Partial<Ticket> = {}
+      if (atribuirAgenteId !== 'MANTER') {
+        if (atribuirAgenteId === 'NENHUM') {
+          updates.agente_id = null
+          updates.agente_nome = null
+        } else {
+          const ag = agentes.find(a => a.id === atribuirAgenteId)
+          if (ag) {
+            updates.agente_id = ag.id
+            updates.agente_nome = ag.nome || ag.login
+          }
+        }
+      }
+      if (atribuirTecnicoId !== 'MANTER') {
+        if (atribuirTecnicoId === 'NENHUM') {
+          updates.tecnico_id = null
+          updates.tecnico_nome = null
+        } else {
+          const tec = tecnicos.find(t => t.id === atribuirTecnicoId)
+          if (tec) {
+            updates.tecnico_id = tec.id
+            updates.tecnico_nome = tec.nome || tec.login
+          }
+        }
+      }
+
+      for (const id of Array.from(selecionados)) {
+        await api.updateTicket(id, updates)
+      }
+
+      setAtribuirModalAberto(false)
+      setSelecionados(new Set())
+      await fetchTickets()
+    } catch (err: any) {
+      console.error(err)
+      alert('Erro ao atribuir tickets: ' + (err.message || 'Desconhecido'))
+    } finally {
+      setAtribuindo(false)
+    }
+  }
+
+  const confirmarFecharSelecionados = async () => {
+    if (selecionados.size === 0) return
+    const conf = confirm(`Deseja realmente marcar ${selecionados.size} chamado(s) como Fechado?`)
+    if (!conf) return
+    setLoading(true)
+    try {
+      for (const id of Array.from(selecionados)) {
+        await api.updateTicket(id, { status: 'Fechado' })
+      }
+      setSelecionados(new Set())
+      await fetchTickets()
+    } catch (err: any) {
+      console.error(err)
+      alert('Erro ao fechar tickets: ' + (err.message || 'Desconhecido'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const executarAtualizacaoEmMassa = async () => {
+    if (selecionados.size === 0) return
+    const updates: Partial<Ticket> = {}
+
+    if (massaStatus) updates.status = massaStatus
+    if (massaPrioridade) updates.prioridade = massaPrioridade
+
+    if (massaAgenteId) {
+      if (massaAgenteId === 'NENHUM') {
+        updates.agente_id = null
+        updates.agente_nome = null
+      } else {
+        const ag = agentes.find(a => a.id === massaAgenteId)
+        if (ag) {
+          updates.agente_id = ag.id
+          updates.agente_nome = ag.nome || ag.login
+        }
+      }
+    }
+
+    if (massaTecnicoId) {
+      if (massaTecnicoId === 'NENHUM') {
+        updates.tecnico_id = null
+        updates.tecnico_nome = null
+      } else {
+        const tec = tecnicos.find(t => t.id === massaTecnicoId)
+        if (tec) {
+          updates.tecnico_id = tec.id
+          updates.tecnico_nome = tec.nome || tec.login
+        }
+      }
+    }
+
+    if (massaTipoId) updates.tipo_id = massaTipoId
+    if (massaGrupoId) updates.grupo_id = massaGrupoId
+    if (massaDepartamentoId) updates.departamento_id = massaDepartamentoId
+
+    if (Object.keys(updates).length === 0) {
+      alert('Selecione pelo menos um campo para atualizar.')
+      return
+    }
+
+    setAtualizandoMassa(true)
+    try {
+      for (const id of Array.from(selecionados)) {
+        await api.updateTicket(id, updates)
+      }
+      setMassaModalAberto(false)
+      setSelecionados(new Set())
+      await fetchTickets()
+    } catch (err: any) {
+      console.error(err)
+      alert('Erro ao atualizar tickets em massa: ' + (err.message || 'Desconhecido'))
+    } finally {
+      setAtualizandoMassa(false)
+    }
+  }
+
+  const abrirMergeComSelecionados = () => {
+    if (selecionados.size < 2) {
       alert('Selecione pelo menos 2 chamados para mesclar.')
       return
     }
-    // Principal padrão: o mais antigo entre os selecionados (menor número)
-    const sel = tickets.filter(t => selecionadosMerge.has(t.id))
+    const sel = tickets.filter(t => selecionados.has(t.id))
     const principal = [...sel].sort((a, b) => (a.numero || 0) - (b.numero || 0))[0]
     setMergeListaPrincipalId(principal?.id || '')
     setMergeListaAddCc(false)
     setMergeListaAberto(true)
   }
 
+  const executarExcluirSelecionados = async () => {
+    if (selecionados.size === 0) return
+    setExcluindoEmLote(true)
+    try {
+      for (const id of Array.from(selecionados)) {
+        await api.deleteTicket(id)
+      }
+      setConfirmExcluirAberto(false)
+      setSelecionados(new Set())
+      await fetchTickets()
+    } catch (err: any) {
+      console.error(err)
+      alert('Erro ao excluir tickets: ' + (err.message || 'Desconhecido'))
+    } finally {
+      setExcluindoEmLote(false)
+    }
+  }
+
+  const marcarSelecionadosComoSpam = async () => {
+    if (selecionados.size === 0) return
+    const conf = confirm(`Deseja mover ${selecionados.size} chamado(s) para SPAM e fechar?`)
+    if (!conf) return
+    setLoading(true)
+    try {
+      for (const id of Array.from(selecionados)) {
+        const t = tickets.find(x => x.id === id)
+        const tagsAtual = t?.tags ? t.tags.split(',').map(s => s.trim()).filter(Boolean) : []
+        if (!tagsAtual.includes('SPAM')) tagsAtual.push('SPAM')
+        await api.updateTicket(id, { status: 'Fechado', tags: tagsAtual.join(', ') })
+      }
+      setSelecionados(new Set())
+      await fetchTickets()
+    } catch (err: any) {
+      console.error(err)
+      alert('Erro ao marcar como SPAM: ' + (err.message || 'Desconhecido'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const executarMergeLista = async () => {
-    const sel = tickets.filter(t => selecionadosMerge.has(t.id))
+    const sel = tickets.filter(t => selecionados.has(t.id))
     const principal = sel.find(t => t.id === mergeListaPrincipalId)
     const secundarios = sel.filter(t => t.id !== mergeListaPrincipalId)
     if (!principal || secundarios.length === 0) {
@@ -566,8 +785,7 @@ function TicketsAgente() {
         adicionarCcSecundarios: mergeListaAddCc
       })
       setMergeListaAberto(false)
-      setModoMesclar(false)
-      setSelecionadosMerge(new Set())
+      setSelecionados(new Set())
       await fetchTickets()
     } catch (err: any) {
       console.error(err)
@@ -685,27 +903,6 @@ function TicketsAgente() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={exportar}
-              className="py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-white border border-slate-300 text-slate-700 hover:border-brand-400 hover:text-brand-600 shadow-sm transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>Exportar</span>
-            </button>
-            <button
-              type="button"
-              onClick={alternarModoMesclar}
-              className={clsx(
-                'py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl border shadow-sm transition-colors cursor-pointer',
-                modoMesclar
-                  ? 'bg-brand-50 border-brand-300 text-brand-700'
-                  : 'bg-white border-slate-300 text-slate-700 hover:border-brand-400 hover:text-brand-600'
-              )}
-            >
-              <GitMerge className="w-4 h-4 shrink-0" />
-              <span>{modoMesclar ? 'Cancelar' : 'Mesclar'}</span>
-            </button>
-            <button
-              type="button"
               onClick={() => setNovoAberto(true)}
               className="py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition-colors cursor-pointer"
             >
@@ -714,25 +911,6 @@ function TicketsAgente() {
             </button>
           </div>
         </div>
-
-        {/* Barra de ação do modo mesclagem */}
-        {modoMesclar && (
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-xl bg-brand-50 border border-brand-200">
-            <GitMerge className="w-4 h-4 text-brand-600 shrink-0" />
-            <span className="text-xs sm:text-sm font-semibold text-brand-700">
-              {selecionadosMerge.size} chamado(s) selecionado(s) para mesclar
-            </span>
-            <span className="text-[11px] text-brand-600/70 hidden sm:inline">Marque os chamados que deseja juntar.</span>
-            <button
-              type="button"
-              onClick={abrirConfirmMerge}
-              disabled={selecionadosMerge.size < 2}
-              className="ml-auto py-1.5 px-4 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-colors cursor-pointer"
-            >
-              Mesclar selecionados
-            </button>
-          </div>
-        )}
 
         {/* Busca */}
         <div className="relative">
@@ -752,33 +930,178 @@ function TicketsAgente() {
         <div className="flex flex-col lg:flex-row gap-4 items-stretch flex-1 min-h-0">
           {/* Lista de cards */}
           <div className="flex-1 min-w-0 w-full flex flex-col min-h-0">
-            {/* Barra de ordenação (fixa acima do scroll da lista) */}
-            <div className="flex items-center gap-2 mb-2.5 text-xs shrink-0">
-              <span className="font-bold text-slate-500">Ordenar por:</span>
-              <select
-                value={ordenarPor}
-                onChange={e => setOrdenarPor(e.target.value as any)}
-                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-700 font-semibold focus:outline-none focus:border-brand-500"
-              >
-                <option value="created_at">Data de criação</option>
-                <option value="updated_at">Última modificação</option>
-                <option value="prioridade">Prioridade</option>
-                <option value="status">Status</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => setOrdemDesc(v => !v)}
-                title={ordemDesc ? 'Decrescente' : 'Crescente'}
-                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-600 font-semibold hover:border-brand-400 hover:text-brand-600 transition-colors flex items-center gap-1"
-              >
-                {ordemDesc ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
-                {ordemDesc ? 'Descendente' : 'Ascendente'}
-              </button>
-              <span className="ml-auto text-slate-400">
-                {totalRegistros === 0
-                  ? '0 ticket(s)'
-                  : `${ticketsPagina.length} de ${totalRegistros} tickets`}
-              </span>
+            {/* Barra de ações / seleção / ordenação / paginação estilo Freshdesk */}
+            <div className="flex items-center gap-2 sm:gap-3 mb-2.5 text-xs shrink-0 flex-wrap sm:flex-nowrap justify-between bg-white p-2 sm:p-2.5 rounded-xl border border-slate-200 shadow-xs">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                {/* Checkbox mestre (selecionar todos) */}
+                <button
+                  type="button"
+                  onClick={alternarSelecionarTodosPagina}
+                  title={todosPaginaSelecionados ? 'Desmarcar todos' : 'Selecionar todos da página'}
+                  className={clsx(
+                    'w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-2xs',
+                    todosPaginaSelecionados
+                      ? 'bg-blue-600 border-blue-600 text-white'
+                      : algunsPaginaSelecionados
+                      ? 'bg-blue-100 border-blue-400 text-blue-700'
+                      : 'bg-white border-slate-300 hover:border-blue-400'
+                  )}
+                >
+                  {todosPaginaSelecionados ? (
+                    <Check className="w-3.5 h-3.5 stroke-[3]" />
+                  ) : algunsPaginaSelecionados ? (
+                    <Minus className="w-3.5 h-3.5 stroke-[3]" />
+                  ) : null}
+                </button>
+
+                {/* Ações quando 1 ou mais tickets estão selecionados */}
+                {selecionados.size > 0 ? (
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                    {/* Atribuir */}
+                    <button
+                      type="button"
+                      onClick={() => setAtribuirModalAberto(true)}
+                      className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Atribuir</span>
+                    </button>
+
+                    {/* Fechar */}
+                    <button
+                      type="button"
+                      onClick={confirmarFecharSelecionados}
+                      className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Fechar</span>
+                    </button>
+
+                    {/* Atualização em massa */}
+                    <button
+                      type="button"
+                      onClick={() => setMassaModalAberto(true)}
+                      className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Atualização em massa</span>
+                    </button>
+
+                    {/* Mesclar */}
+                    <button
+                      type="button"
+                      onClick={abrirMergeComSelecionados}
+                      className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <GitMerge className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Mesclar</span>
+                    </button>
+
+                    {/* 3 pontinhos */}
+                    <div className="relative" ref={menuMaisRef}>
+                      <button
+                        type="button"
+                        onClick={() => setMenuMaisAberto(v => !v)}
+                        title="Mais opções"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                      >
+                        <MoreVertical className="w-4 h-4 text-slate-500" />
+                      </button>
+
+                      {menuMaisAberto && (
+                        <div className="absolute left-0 top-full mt-1.5 w-40 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-30">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuMaisAberto(false)
+                              setConfirmExcluirAberto(true)
+                            }}
+                            className="w-full text-left px-3.5 py-2 text-xs font-semibold flex items-center gap-2 text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-500" />
+                            <span>Excluir</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuMaisAberto(false)
+                              marcarSelecionadosComoSpam()
+                            }}
+                            className="w-full text-left px-3.5 py-2 text-xs font-semibold flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                            <span>SPAM</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <span className="text-[11px] font-semibold text-slate-400 ml-1">
+                      ({selecionados.size})
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-bold text-slate-500">Ordenar por:</span>
+                    <select
+                      value={ordenarPor}
+                      onChange={e => setOrdenarPor(e.target.value as any)}
+                      className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-slate-700 font-semibold focus:outline-none focus:border-brand-500"
+                    >
+                      <option value="created_at">Data de criação</option>
+                      <option value="updated_at">Última modificação</option>
+                      <option value="prioridade">Prioridade</option>
+                      <option value="status">Status</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setOrdemDesc(v => !v)}
+                      title={ordemDesc ? 'Decrescente' : 'Crescente'}
+                      className="px-2 py-1 bg-white border border-slate-300 rounded-lg text-slate-600 font-semibold hover:border-brand-400 hover:text-brand-600 transition-colors flex items-center gap-1"
+                    >
+                      {ordemDesc ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
+                      <span className="hidden sm:inline">{ordemDesc ? 'Desc' : 'Asc'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Lado direito: Exportar + Paginação estilo imagem */}
+              <div className="flex items-center gap-2.5 sm:gap-3 shrink-0 ml-auto">
+                <button
+                  type="button"
+                  onClick={exportar}
+                  className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-semibold rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 shadow-xs transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Exportar</span>
+                </button>
+
+                <div className="flex items-center gap-2 text-xs text-slate-600 font-medium">
+                  <span>
+                    {totalRegistros === 0 ? '0 de 0' : `${inicio + 1} - ${Math.min(inicio + porPagina, totalRegistros)} de ${totalRegistros}`}
+                  </span>
+                  <div className="flex items-center border border-slate-200 rounded-lg bg-white overflow-hidden shadow-xs">
+                    <button
+                      type="button"
+                      disabled={paginaAtual <= 1}
+                      onClick={() => setPagina(p => Math.max(1, p - 1))}
+                      className="p-1 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent text-slate-600 transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <div className="w-[1px] h-3.5 bg-slate-200" />
+                    <button
+                      type="button"
+                      disabled={paginaAtual >= totalPaginas}
+                      onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))}
+                      className="p-1 hover:bg-slate-100 disabled:opacity-30 disabled:hover:bg-transparent text-slate-600 transition-colors cursor-pointer"
+                    >
+                      <ChevronDown className="w-4 h-4 -rotate-90" />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Área rolável dos cards */}
@@ -795,31 +1118,34 @@ function TicketsAgente() {
               <div className="space-y-2.5">
                 {ticketsPagina.map(t => {
                   const isNovo = !t.lido
-                  const selecionadoParaMerge = selecionadosMerge.has(t.id)
+                  const selecionado = selecionados.has(t.id)
                   return (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => {
-                        if (modoMesclar) { alternarSelecaoMerge(t.id); return }
                         setSelecionadoId(t.id); navigate(`/tickets/${t.numero}`)
                       }}
                       className={clsx(
-                        'w-full text-left bg-white border rounded-xl px-4 py-3.5 flex items-center gap-4 transition-all hover:shadow-md hover:border-brand-300 shadow-sm cursor-pointer',
-                        selecionadoParaMerge ? 'border-brand-400 ring-2 ring-brand-200' : isNovo ? 'border-brand-200' : 'border-slate-200'
+                        'w-full text-left bg-white border rounded-xl px-4 py-3.5 flex items-center gap-3.5 transition-all hover:shadow-md hover:border-brand-300 shadow-xs cursor-pointer',
+                        selecionado ? 'border-blue-400 ring-2 ring-blue-100 bg-blue-50/15' : isNovo ? 'border-brand-200' : 'border-slate-200'
                       )}
                     >
-                      {/* Checkbox do modo mesclagem */}
-                      {modoMesclar && (
-                        <span
-                          className={clsx(
-                            'w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors',
-                            selecionadoParaMerge ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white border-slate-300'
-                          )}
-                        >
-                          {selecionadoParaMerge && <BadgeCheck className="w-3.5 h-3.5" />}
-                        </span>
-                      )}
+                      {/* Checkbox de seleção estilo Freshdesk */}
+                      <span
+                        role="checkbox"
+                        aria-checked={selecionado}
+                        onClick={e => {
+                          e.stopPropagation()
+                          alternarSelecao(t.id)
+                        }}
+                        className={clsx(
+                          'w-4.5 h-4.5 rounded-md border flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-2xs',
+                          selecionado ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-300 hover:border-blue-400'
+                        )}
+                      >
+                        {selecionado && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </span>
 
                       {/* Avatar cliente */}
                       <div className="w-10 h-10 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-sm font-bold text-slate-500 uppercase shrink-0">
@@ -1122,7 +1448,7 @@ function TicketsAgente() {
 
       {/* ===== Modal: confirmar mesclagem em lote (escolher principal) ===== */}
       {mergeListaAberto && (() => {
-        const sel = tickets.filter(t => selecionadosMerge.has(t.id))
+        const sel = tickets.filter(t => selecionados.has(t.id))
         return (
           <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4" onClick={() => !mesclandoLista && setMergeListaAberto(false)}>
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -1179,6 +1505,228 @@ function TicketsAgente() {
           </div>
         )
       })()}
+
+      {/* ===== Modal: Atribuir selecionados em lote ===== */}
+      {atribuirModalAberto && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4" onClick={() => !atribuindo && setAtribuirModalAberto(false)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2 p-5 border-b border-slate-200 shrink-0">
+              <User className="w-5 h-5 text-brand-600" />
+              <h2 className="text-base font-bold text-slate-900">Atribuir {selecionados.size} chamado(s)</h2>
+              <button onClick={() => !atribuindo && setAtribuirModalAberto(false)} className="ml-auto text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Agente Responsável</label>
+                <select
+                  value={atribuirAgenteId}
+                  onChange={e => setAtribuirAgenteId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="MANTER">(Manter como está)</option>
+                  <option value="NENHUM">Sem agente</option>
+                  {agentes.map(a => (
+                    <option key={a.id} value={a.id}>{a.nome || a.login}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Responsável Técnico</label>
+                <select
+                  value={atribuirTecnicoId}
+                  onChange={e => setAtribuirTecnicoId(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                >
+                  <option value="MANTER">(Manter como está)</option>
+                  <option value="NENHUM">Sem técnico</option>
+                  {tecnicos.map(t => (
+                    <option key={t.id} value={t.id}>{t.nome || t.login}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 p-4 border-t border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAtribuirModalAberto(false)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-600 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executarAtribuirEmMassa}
+                disabled={atribuindo}
+                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 cursor-pointer"
+              >
+                {atribuindo ? <Loader2 className="w-4 h-4 animate-spin" /> : <User className="w-4 h-4" />}
+                <span>{atribuindo ? 'Atribuindo...' : 'Salvar Atribuição'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== Modal: Atualização em massa ===== */}
+      {massaModalAberto && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4" onClick={() => !atualizandoMassa && setMassaModalAberto(false)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2 p-5 border-b border-slate-200 shrink-0">
+              <RefreshCw className="w-5 h-5 text-brand-600" />
+              <h2 className="text-base font-bold text-slate-900">Atualização em Massa ({selecionados.size} chamados)</h2>
+              <button onClick={() => !atualizandoMassa && setMassaModalAberto(false)} className="ml-auto text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-100">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5 overflow-y-auto scrollbar-clean flex-1">
+              <p className="text-xs text-slate-500">Selecione os campos que deseja alterar nos {selecionados.size} chamados selecionados. Os campos deixados como "(Manter atual)" não serão alterados.</p>
+              
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={massaStatus}
+                    onChange={e => setMassaStatus(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Prioridade</label>
+                  <select
+                    value={massaPrioridade}
+                    onChange={e => setMassaPrioridade(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    {PRIORIDADE_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Agente Responsável</label>
+                  <select
+                    value={massaAgenteId}
+                    onChange={e => setMassaAgenteId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    <option value="NENHUM">Sem agente</option>
+                    {agentes.map(a => <option key={a.id} value={a.id}>{a.nome || a.login}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Responsável Técnico</label>
+                  <select
+                    value={massaTecnicoId}
+                    onChange={e => setMassaTecnicoId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    <option value="NENHUM">Sem técnico</option>
+                    {tecnicos.map(t => <option key={t.id} value={t.id}>{t.nome || t.login}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tipo</label>
+                  <select
+                    value={massaTipoId}
+                    onChange={e => setMassaTipoId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    {cadastros.tipos.map(tp => <option key={tp.id} value={tp.id}>{tp.nome}</option>)}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Grupo</label>
+                  <select
+                    value={massaGrupoId}
+                    onChange={e => setMassaGrupoId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    {cadastros.grupos.map(g => <option key={g.id} value={g.id}>{g.nome}</option>)}
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Departamento</label>
+                  <select
+                    value={massaDepartamentoId}
+                    onChange={e => setMassaDepartamentoId(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-700 focus:outline-none focus:border-brand-500"
+                  >
+                    <option value="">(Manter atual)</option>
+                    {cadastros.departamentos.map(d => <option key={d.id} value={d.id}>{d.nome}</option>)}
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 p-4 border-t border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMassaModalAberto(false)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-600 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executarAtualizacaoEmMassa}
+                disabled={atualizandoMassa}
+                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-2 cursor-pointer"
+              >
+                {atualizandoMassa ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                <span>{atualizandoMassa ? 'Atualizando...' : 'Aplicar Alterações'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===== Modal: Confirmação de exclusão em massa ===== */}
+      {confirmExcluirAberto && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4" onClick={() => !excluindoEmLote && setConfirmExcluirAberto(false)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm flex flex-col p-5 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="w-12 h-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 mx-auto">
+              <Trash2 className="w-6 h-6" />
+            </div>
+            <div className="text-center space-y-1">
+              <h3 className="text-base font-bold text-slate-900">Excluir {selecionados.size} chamado(s)?</h3>
+              <p className="text-xs text-slate-500">
+                Esta ação é irreversível e excluirá permanentemente todos os tickets selecionados, incluindo histórico e mensagens.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmExcluirAberto(false)}
+                className="flex-1 py-2 px-3 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executarExcluirSelecionados}
+                disabled={excluindoEmLote}
+                className="flex-1 py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+              >
+                {excluindoEmLote ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                <span>{excluindoEmLote ? 'Excluindo...' : 'Sim, Excluir'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   )

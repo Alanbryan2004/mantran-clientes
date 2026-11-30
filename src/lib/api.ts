@@ -4415,6 +4415,7 @@ export const api = {
   },
 
   async deleteTicket(id: string): Promise<boolean> {
+    await this._fetchTicketsSql('deleteTicket', { method: 'POST', body: { action: 'deleteTicket', id } })
     const { error } = await supabase.from('tickets').delete().eq('id', id)
     if (error) throw error
     return true

@@ -318,6 +318,37 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return
       }
 
+      if (action === 'deleteTicket') {
+        const { id } = body
+        if (!id) {
+          res.status(400).json({ ok: false, erro: 'ID ausente' })
+          return
+        }
+
+        const reqDel = pool.request().input('id', sql.UniqueIdentifier, id)
+        await reqDel.query(`
+          DELETE FROM ticket_anexos WHERE ticket_id = @id;
+          DELETE FROM ticket_mensagens WHERE ticket_id = @id;
+          DELETE FROM ticket_historico WHERE ticket_id = @id;
+          DELETE FROM tickets WHERE id = @id;
+        `)
+
+        try {
+          const { createClient } = await import('@supabase/supabase-js')
+          const supa = createClient(
+            process.env.SUPABASE_URL || 'https://dnrlcidwgkwfsivlqtba.supabase.co',
+            process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ZCYndadkUgmhVx7FdDxdJA_KeooUPsk'
+          )
+          await supa.from('ticket_anexos').delete().eq('ticket_id', id)
+          await supa.from('ticket_mensagens').delete().eq('ticket_id', id)
+          await supa.from('ticket_historico').delete().eq('ticket_id', id)
+          await supa.from('tickets').delete().eq('id', id)
+        } catch (_) {}
+
+        res.status(200).json({ ok: true })
+        return
+      }
+
       if (action === 'createContato') {
         const p = body.payload || {}
         const newId = p.id || crypto.randomUUID()
