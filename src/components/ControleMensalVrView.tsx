@@ -37,6 +37,7 @@ interface ControleMensalVrViewProps {
   todasFaltas: FaltaAtestado[]
   todasEscalas: EscalaHomeOffice[]
   valorVrPadraoInicial?: number
+  onAtualizarDataAdmissao?: (usuarioId: string, dataAdmissao: string | null) => Promise<void>
 }
 
 type StatusDia =
@@ -47,6 +48,7 @@ type StatusDia =
   | 'DAY_OFF'
   | 'FALTA'
   | 'SEM_PONTO'
+  | 'ANTES_ADMISSAO'
   | 'FERIADO'
   | 'FIM_DE_SEMANA'
 
@@ -119,13 +121,20 @@ function formatHora(iso?: string | null): string {
   }
 }
 
+function formatDateBr(ymd?: string | null): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}/.test(ymd)) return ''
+  const [y, m, d] = ymd.slice(0, 10).split('-')
+  return `${d}/${m}/${y}`
+}
+
 export function ControleMensalVrView({
   usuarios,
   todasFerias,
   todosDayOff,
   todasFaltas,
   todasEscalas,
-  valorVrPadraoInicial = 30
+  valorVrPadraoInicial = 30,
+  onAtualizarDataAdmissao
 }: ControleMensalVrViewProps) {
   const hoje = new Date()
   const [ano, setAno] = useState(hoje.getFullYear())
@@ -165,11 +174,13 @@ export function ControleMensalVrView({
   const chaveComp = `${ano}-${String(mes).padStart(2, '0')}`
   const [ajustesManuais, setAjustesManuais] = useState<Record<string, AjusteManualVr>>({})
 
-  // Modal de edição manual de um funcionário no mês
+  // Modal de edição manual de um funcionário no mês (também permite definir Data de Início / Admissão)
   const [editandoFunc, setEditandoFunc] = useState<ResumoFuncionarioMes | null>(null)
+  const [editDataAdmissao, setEditDataAdmissao] = useState<string>('')
   const [editDiasVr, setEditDiasVr] = useState<string>('')
   const [editValorDiario, setEditValorDiario] = useState<string>('')
   const [editObs, setEditObs] = useState<string>('')
+  const [salvandoAjuste, setSalvandoAjuste] = useState(false)
 
   // Funcionário selecionado para ver o detalhamento dia a dia
   const [detalheUsuarioId, setDetalheUsuarioId] = useState<string | null>(null)
@@ -308,8 +319,23 @@ export function ControleMensalVrView({
       let diasDayOff = 0
       let diasFaltas = 0
       let diasVrAuto = 0
+      const dataAdmissaoNorm = u.data_admissao ? String(u.data_admissao).slice(0, 10) : null
 
       const detalhesDias: DetalheDia[] = diasDoMes.map(d => {
+        // Dias anteriores à Data de Início / Admissão na Mantran nunca contam como trabalhados nem geram VR
+        if (dataAdmissaoNorm && d.data < dataAdmissaoNorm) {
+          return {
+            data: d.data,
+            dia: d.dia,
+            diaSemanaLabel: DIAS_SEMANA_CURTO[d.dow],
+            status: 'ANTES_ADMISSAO',
+            recebeVr: false,
+            trabalhou: false,
+            label: 'Antes da admissão',
+            isHomeOfficeEscala: false
+          }
+        }
+
         const registrosDia = pontosUsuario?.get(d.data) || []
         const tevePonto = registrosDia.length > 0
         let horarioPonto: string | undefined
@@ -586,6 +612,7 @@ export function ControleMensalVrView({
       'Funcionário': r.usuario.nome,
       'Cargo': r.usuario.cargo || r.usuario.perfil || '',
       'Vínculo': r.isCnpj ? 'CNPJ (Sem ponto)' : 'CLT',
+      'Data Admissão': formatDateBr(r.usuario.data_admissao) || '-',
       'Modalidade': r.modalidade,
       'Dias Úteis Mês': r.diasUteisMes,
       'Dias Trabalhados': r.diasTrabalhadosAuto,
@@ -604,6 +631,7 @@ export function ControleMensalVrView({
       'Funcionário': 'TOTAL GERAL',
       'Cargo': `${resumosFiltrados.length} funcionário(s)`,
       'Vínculo': `${totais.clt} CLT / ${totais.cnpj} CNPJ`,
+      'Data Admissão': '',
       'Modalidade': '',
       'Dias Úteis Mês': diasUteisTotalMes,
       'Dias Trabalhados': totais.totalDiasTrab,
@@ -626,21 +654,45 @@ export function ControleMensalVrView({
 
   const abrirEdicaoManual = (r: ResumoFuncionarioMes) => {
     setEditandoFunc(r)
+    setEditDataAdmissao(r.usuario.data_admissao ? String(r.usuario.data_admissao).slice(0, 10) : '')
     setEditDiasVr(String(r.diasVrFinal))
     setEditValorDiario(String(r.valorVrDiarioFinal))
     setEditObs(r.obsAjuste || '')
   }
 
-  const confirmarEdicaoManual = () => {
+  const confirmarEdicaoManual = async () => {
     if (!editandoFunc) return
-    const dVr = Math.max(0, Number(editDiasVr) || 0)
-    const vDiario = Math.max(0, Number(editValorDiario) || 0)
-    salvarAjusteManual(editandoFunc.usuario.id, {
-      diasVr: dVr,
-      valorDiario: vDiario,
-      obs: editObs.trim() || undefined
-    })
-    setEditandoFunc(null)
+    setSalvandoAjuste(true)
+    try {
+      const admissaoAnterior = editandoFunc.usuario.data_admissao ? String(editandoFunc.usuario.data_admissao).slice(0, 10) : ''
+      const admissaoNova = editDataAdmissao.trim()
+      const mudouAdmissao = admissaoNova !== admissaoAnterior
+
+      if (mudouAdmissao && onAtualizarDataAdmissao) {
+        await onAtualizarDataAdmissao(editandoFunc.usuario.id, admissaoNova || null)
+      }
+
+      const dVr = Math.max(0, Number(editDiasVr) || 0)
+      const vDiario = Math.max(0, Number(editValorDiario) || 0)
+      const alterouManualDias = dVr !== editandoFunc.diasVrFinal || vDiario !== editandoFunc.valorVrDiarioFinal || (editObs.trim() !== (editandoFunc.obsAjuste || ''))
+
+      // Se alterou apenas a data de admissão (sem mexer nos campos manuais), deixa o cálculo automático recalcular
+      if (mudouAdmissao && !alterouManualDias) {
+        salvarAjusteManual(editandoFunc.usuario.id, null)
+      } else if (alterouManualDias || editandoFunc.temAjusteManual) {
+        salvarAjusteManual(editandoFunc.usuario.id, {
+          diasVr: dVr,
+          valorDiario: vDiario,
+          obs: editObs.trim() || undefined
+        })
+      }
+
+      setEditandoFunc(null)
+    } catch (err: any) {
+      alert('Erro ao salvar ajuste: ' + (err?.message || 'Erro desconhecido'))
+    } finally {
+      setSalvandoAjuste(false)
+    }
   }
 
   return (
@@ -935,8 +987,13 @@ export function ControleMensalVrView({
                           </div>
                           <div className="min-w-0">
                             <p className="font-bold text-white truncate">{r.usuario.nome}</p>
-                            <p className="text-[10px] text-slate-400 truncate">
-                              {r.usuario.cargo || r.usuario.perfil}
+                            <p className="text-[10px] text-slate-400 truncate flex items-center gap-1.5 flex-wrap">
+                              <span>{r.usuario.cargo || r.usuario.perfil}</span>
+                              {r.usuario.data_admissao && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono font-bold">
+                                  Início: {formatDateBr(r.usuario.data_admissao)}
+                                </span>
+                              )}
                             </p>
                           </div>
                         </div>
@@ -1203,6 +1260,22 @@ export function ControleMensalVrView({
             </div>
 
             <div className="p-5 space-y-4">
+              {/* Data de Início / Admissão na Mantran */}
+              <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 space-y-1.5">
+                <label className="block text-[11px] font-bold text-sky-300 uppercase tracking-wider">
+                  Data de Início na Mantran (Admissão)
+                </label>
+                <input
+                  type="date"
+                  value={editDataAdmissao}
+                  onChange={e => setEditDataAdmissao(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs font-bold focus:outline-none focus:border-sky-500"
+                />
+                <p className="text-[10px] text-slate-400">
+                  Dias anteriores a esta data não serão contabilizados nos dias trabalhados nem no VR.
+                </p>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
@@ -1280,10 +1353,11 @@ export function ControleMensalVrView({
                 <button
                   type="button"
                   onClick={confirmarEdicaoManual}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  disabled={salvandoAjuste}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Salvar Ajuste</span>
+                  <span>{salvandoAjuste ? 'Salvando...' : 'Salvar Ajuste'}</span>
                 </button>
               </div>
             </div>

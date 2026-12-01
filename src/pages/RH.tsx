@@ -234,6 +234,7 @@ export function RH() {
   const [funcionarioResumo, setFuncionarioResumo] = useState<UsuarioSistema | null>(null)
   const [isEditandoFuncionario, setIsEditandoFuncionario] = useState(false)
   const [editFuncDataNasc, setEditFuncDataNasc] = useState('')
+  const [editFuncDataAdmissao, setEditFuncDataAdmissao] = useState('')
   const [editFuncEmailCorp, setEditFuncEmailCorp] = useState('')
   const [editFuncEmailPessoal, setEditFuncEmailPessoal] = useState('')
   const [editFuncNome, setEditFuncNome] = useState('')
@@ -1892,6 +1893,7 @@ export function RH() {
     if (!funcionarioResumo) return
     setEditFuncNome(funcionarioResumo.nome || '')
     setEditFuncDataNasc(funcionarioResumo.data_nascimento || '')
+    setEditFuncDataAdmissao(funcionarioResumo.data_admissao ? String(funcionarioResumo.data_admissao).slice(0, 10) : '')
     setEditFuncEmailCorp(funcionarioResumo.email_corporativo || '')
     setEditFuncEmailPessoal(funcionarioResumo.email_pessoal || '')
     setEditFuncCargo(funcionarioResumo.cargo || '')
@@ -1917,6 +1919,7 @@ export function RH() {
       const updated = await api.updateUsuarioSistema(funcionarioResumo.id, {
         nome: editFuncNome.trim(),
         data_nascimento: editFuncDataNasc || null,
+        data_admissao: editFuncDataAdmissao || null,
         email_corporativo: editFuncEmailCorp.trim() || null,
         email_pessoal: editFuncEmailPessoal.trim() || null,
         cargo: editFuncCargo.trim() || null,
@@ -5381,6 +5384,11 @@ export function RH() {
               todasFaltas={todasFaltasEquipe}
               todasEscalas={todasEscalasEquipe}
               valorVrPadraoInicial={configEscalaFimAno?.valor_vr_diario_padrao || 30}
+              onAtualizarDataAdmissao={async (usuarioId, dataAdmissao) => {
+                const updated = await api.updateUsuarioSistema(usuarioId, { data_admissao: dataAdmissao })
+                setUsuarios(prev => prev.map(u => u.id === usuarioId ? { ...u, ...updated, data_admissao: dataAdmissao } : u))
+                setFuncionarioResumo(prev => prev && prev.id === usuarioId ? { ...prev, ...updated, data_admissao: dataAdmissao } : prev)
+              }}
             />
           )}
 
@@ -7109,17 +7117,31 @@ export function RH() {
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs font-semibold focus:border-purple-500"
                             />
                           </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-slate-300 mb-0.5 flex items-center gap-1">
-                              <Cake className="w-3 h-3 text-pink-400" />
-                              Data de Nascimento
-                            </label>
-                            <input
-                              type="date"
-                              value={editFuncDataNasc}
-                              onChange={e => setEditFuncDataNasc(e.target.value)}
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs font-bold focus:border-purple-500"
-                            />
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-300 mb-0.5 flex items-center gap-1">
+                                <Cake className="w-3 h-3 text-pink-400" />
+                                Data de Nascimento
+                              </label>
+                              <input
+                                type="date"
+                                value={editFuncDataNasc}
+                                onChange={e => setEditFuncDataNasc(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs font-bold focus:border-purple-500"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-bold text-slate-300 mb-0.5 flex items-center gap-1">
+                                <Calendar className="w-3 h-3 text-sky-400" />
+                                Início na Mantran
+                              </label>
+                              <input
+                                type="date"
+                                value={editFuncDataAdmissao}
+                                onChange={e => setEditFuncDataAdmissao(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs font-bold focus:border-sky-500"
+                              />
+                            </div>
                           </div>
 
                           <div>

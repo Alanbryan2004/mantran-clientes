@@ -2571,7 +2571,15 @@ export const api = {
       .order('nome', { ascending: true })
 
     if (error) throw error
-    return data || []
+    let localAdmissoes: Record<string, string | null> = {}
+    try {
+      const raw = localStorage.getItem('@Mantran:rh_datas_admissao')
+      if (raw) localAdmissoes = JSON.parse(raw)
+    } catch {}
+    return (data || []).map((u: any) => ({
+      ...u,
+      data_admissao: u.data_admissao ?? localAdmissoes[u.id] ?? null
+    }))
   },
 
   // E-mails corporativos dos funcionários da Mantran (para classificar contatos como "Mantran")
@@ -2664,6 +2672,7 @@ export const api = {
     meta_semanal?: number
     foto_url?: string | null
     data_nascimento?: string | null
+    data_admissao?: string | null
     email_corporativo?: string | null
     email_pessoal?: string | null
     cargo?: string | null
@@ -2710,6 +2719,17 @@ export const api = {
     if (payload.data_nascimento !== undefined) {
       updateData.data_nascimento = payload.data_nascimento
     }
+    if (payload.data_admissao !== undefined) {
+      updateData.data_admissao = payload.data_admissao || null
+      // Espelha também em localStorage para funcionar mesmo antes da coluna existir no Supabase
+      try {
+        const raw = localStorage.getItem('@Mantran:rh_datas_admissao')
+        const map: Record<string, string | null> = raw ? JSON.parse(raw) : {}
+        if (payload.data_admissao) map[id] = payload.data_admissao
+        else delete map[id]
+        localStorage.setItem('@Mantran:rh_datas_admissao', JSON.stringify(map))
+      } catch {}
+    }
     if (payload.email_corporativo !== undefined) {
       updateData.email_corporativo = payload.email_corporativo ? payload.email_corporativo.trim() : null
     }
@@ -2739,14 +2759,32 @@ export const api = {
       .eq('id', id)
       .maybeSingle()
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('usuario')
       .update(updateData)
       .eq('id', id)
       .select('*')
       .single()
 
+    // Caso a coluna data_admissao ainda não tenha sido criada no Supabase, persiste os demais campos normalmente
+    if (error && 'data_admissao' in updateData && /data_admissao/i.test(error.message || '')) {
+      const semAdmissao = { ...updateData }
+      delete semAdmissao.data_admissao
+      if (Object.keys(semAdmissao).length > 0) {
+        const retry = await supabase.from('usuario').update(semAdmissao).eq('id', id).select('*').single()
+        data = retry.data
+        error = retry.error
+      } else {
+        const fetchAtual = await supabase.from('usuario').select('*').eq('id', id).single()
+        data = fetchAtual.data
+        error = fetchAtual.error
+      }
+    }
+
     if (error) throw error
+    if (data && payload.data_admissao !== undefined) {
+      data.data_admissao = payload.data_admissao || null
+    }
 
     // Sincronizar com ticket_contatos (Contatos)
     const emailsAntes = extrairEmailsDoUsuario(usuarioAntes)
@@ -6797,6 +6835,7 @@ export interface UsuarioSistema {
   meta_semanal?: number
   foto_url?: string | null
   data_nascimento?: string | null
+  data_admissao?: string | null
   email_corporativo?: string | null
   email_pessoal?: string | null
   cargo?: string | null
