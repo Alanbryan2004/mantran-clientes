@@ -62,6 +62,7 @@ import { getLoggedUser, isAdminUser, updateLoggedUserFoto, updateLoggedUserDataN
 import { ControlePontoModal } from '../components/ControlePontoModal'
 import { HistoricoPontoColaboradorModal } from '../components/HistoricoPontoColaboradorModal'
 import { FeriasDatePicker, type FeriasBloqueioPeriodo } from '../components/FeriasDatePicker'
+import { ControleMensalVrView } from '../components/ControleMensalVrView'
 import { calcularBancoHoras, formatSaldo } from '../lib/bancoHoras'
 import clsx from 'clsx'
 
@@ -3188,6 +3189,20 @@ export function RH() {
 
           <button
             type="button"
+            onClick={() => setTab('controle_mensal_vr')}
+            className={clsx(
+              "px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+              tab === 'controle_mensal_vr'
+                ? "bg-teal-500/15 text-teal-300 border border-teal-500/30 shadow-sm"
+                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent"
+            )}
+          >
+            <Utensils className="w-4 h-4 text-teal-400" />
+            <span>Dias & VR</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTab('jornada_equipe')}
             className={clsx(
               "px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
@@ -5355,6 +5370,18 @@ export function RH() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* TAB: CONTROLE MENSAL DE DIAS TRABALHADOS & VR (CLT + CNPJ) */}
+          {tab === 'controle_mensal_vr' && (
+            <ControleMensalVrView
+              usuarios={usuarios}
+              todasFerias={todasFeriasEquipe}
+              todosDayOff={todasDayOffEquipe}
+              todasFaltas={todasFaltasEquipe}
+              todasEscalas={todasEscalasEquipe}
+              valorVrPadraoInicial={configEscalaFimAno?.valor_vr_diario_padrao || 30}
+            />
           )}
 
           {/* TAB: JORNADA DE TRABALHO EQUIPE */}

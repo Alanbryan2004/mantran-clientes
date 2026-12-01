@@ -3858,6 +3858,35 @@ export const api = {
     return this.getRegistrosPonto(usuarioId, dataBrasilia())
   },
 
+  // Retorna todos os registros de ponto da equipe em um intervalo de datas (ex.: mês inteiro YYYY-MM-01 a YYYY-MM-31)
+  async getRegistrosPontoPeriodo(dataInicio: string, dataFim: string): Promise<RegistroPonto[]> {
+    try {
+      const todos: RegistroPonto[] = []
+      const pageSize = 1000
+      for (let from = 0; ; from += pageSize) {
+        const { data: rows, error } = await supabase
+          .from('rh_ponto')
+          .select('*')
+          .gte('data', dataInicio)
+          .lte('data', dataFim)
+          .order('data', { ascending: true })
+          .order('data_hora', { ascending: true })
+          .range(from, from + pageSize - 1)
+
+        if (error) throw error
+        if (rows && rows.length > 0) todos.push(...rows)
+        if (!rows || rows.length < pageSize) break
+      }
+      return todos
+    } catch {
+      const local = localStorage.getItem('@Mantran:rh_ponto')
+      const list: RegistroPonto[] = local ? JSON.parse(local) : []
+      return list
+        .filter(i => i.data >= dataInicio && i.data <= dataFim)
+        .sort((a, b) => (a.data_hora || '').localeCompare(b.data_hora || ''))
+    }
+  },
+
   async insertRegistroPonto(payload: Partial<RegistroPonto>): Promise<RegistroPonto> {
     const agora = new Date()
     // O "dia do ponto" é sempre o dia civil no fuso de Brasília, independente do fuso do ambiente.
