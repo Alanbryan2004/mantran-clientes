@@ -1381,54 +1381,100 @@ export function ControleMensalVrView({
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-amber-500/30 border border-amber-400" /> Férias</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-purple-500/30 border border-purple-400" /> Day Off</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-rose-500/30 border border-rose-400" /> Falta/Atestado</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-slate-800 border border-slate-700" /> FDS / Feriado / Sem Ponto</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-sky-500/30 border border-sky-400" /> Feriado</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-slate-800 border border-slate-700" /> Sem Ponto / Antes Admissão</span>
           </div>
 
-          {/* Grade dia a dia */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 gap-2">
-            {funcionarioDetalhe.detalhesDias.map(d => {
-              const cardCls =
-                d.status === 'PRESENCIAL_PONTO' || d.status === 'PRESENCIAL_PREVISTO'
-                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
-                  : d.status === 'HOME_OFFICE' || d.status === 'RECESSO_HO'
-                    ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
-                    : d.status === 'RECESSO_FOLGA'
-                      ? 'bg-pink-500/15 border-pink-500/40 text-pink-200'
-                      : d.status === 'FERIAS'
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                        : d.status === 'DAY_OFF'
-                          ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
-                          : d.status === 'FALTA'
-                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
-                            : d.status === 'FERIADO'
-                              ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                              : 'bg-slate-900/60 border-slate-800 text-slate-500'
+          {/* Grade dia a dia (Segunda a Sexta, iniciando pela coluna de Segunda-feira) */}
+          {(() => {
+            const diasSegSex = funcionarioDetalhe.detalhesDias.filter(
+              d => d.diaSemanaLabel !== 'Sáb' && d.diaSemanaLabel !== 'Dom'
+            )
+            const primeiroDow = diasSegSex.length > 0
+              ? Math.max(1, DIAS_SEMANA_CURTO.indexOf(diasSegSex[0].diaSemanaLabel))
+              : 1
+            const vaziosInicio = primeiroDow - 1 // 0 para Seg, 1 para Ter, ..., 4 para Sex
+            const totalCelulas = vaziosInicio + diasSegSex.length
+            const vaziosFim = (5 - (totalCelulas % 5)) % 5
 
-              return (
-                <div key={d.data} className={clsx('p-2.5 rounded-xl border text-[11px] space-y-1', cardCls)}>
-                  <div className="flex items-center justify-between">
-                    <span className="font-black font-mono text-xs text-white">
-                      {String(d.dia).padStart(2, '0')}
-                    </span>
-                    <span className="text-[10px] opacity-80 font-semibold">{d.diaSemanaLabel}</span>
+            return (
+              <div className="overflow-x-auto">
+                <div className="min-w-[580px] space-y-2">
+                  {/* Cabeçalho fixo Segunda a Sexta */}
+                  <div className="grid grid-cols-5 gap-2">
+                    {['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta'].map(diaNome => (
+                      <div
+                        key={diaNome}
+                        className="text-center py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px] font-bold uppercase tracking-wider text-slate-400"
+                      >
+                        {diaNome}
+                      </div>
+                    ))}
                   </div>
-                  <p className="text-[10px] font-bold leading-tight truncate" title={d.label}>
-                    {d.label}
-                  </p>
-                  {d.horarioPonto && (
-                    <p className="text-[9px] font-mono opacity-90 flex items-center gap-1">
-                      <Clock className="w-2.5 h-2.5 shrink-0" /> {d.horarioPonto}
-                    </p>
-                  )}
-                  {d.recebeVr && (
-                    <span className="inline-block text-[9px] font-black px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
-                      + VR
-                    </span>
-                  )}
+
+                  {/* Células alinhadas de Segunda a Sexta */}
+                  <div className="grid grid-cols-5 gap-2">
+                    {Array.from({ length: vaziosInicio }).map((_, idx) => (
+                      <div
+                        key={`empty-start-${idx}`}
+                        className="p-2.5 rounded-xl border border-dashed border-slate-800/60 bg-slate-950/30 min-h-[76px]"
+                      />
+                    ))}
+
+                    {diasSegSex.map(d => {
+                      const cardCls =
+                        d.status === 'PRESENCIAL_PONTO' || d.status === 'PRESENCIAL_PREVISTO'
+                          ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                          : d.status === 'HOME_OFFICE' || d.status === 'RECESSO_HO'
+                            ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
+                            : d.status === 'RECESSO_FOLGA'
+                              ? 'bg-pink-500/15 border-pink-500/40 text-pink-200'
+                              : d.status === 'FERIAS'
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                : d.status === 'DAY_OFF'
+                                  ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
+                                  : d.status === 'FALTA'
+                                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                                    : d.status === 'FERIADO'
+                                      ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                                      : 'bg-slate-900/60 border-slate-800 text-slate-500'
+
+                      return (
+                        <div key={d.data} className={clsx('p-2.5 rounded-xl border text-[11px] space-y-1 min-h-[76px]', cardCls)}>
+                          <div className="flex items-center justify-between">
+                            <span className="font-black font-mono text-xs text-white">
+                              {String(d.dia).padStart(2, '0')}
+                            </span>
+                            <span className="text-[10px] opacity-80 font-semibold">{d.diaSemanaLabel}</span>
+                          </div>
+                          <p className="text-[10px] font-bold leading-tight truncate" title={d.label}>
+                            {d.label}
+                          </p>
+                          {d.horarioPonto && (
+                            <p className="text-[9px] font-mono opacity-90 flex items-center gap-1">
+                              <Clock className="w-2.5 h-2.5 shrink-0" /> {d.horarioPonto}
+                            </p>
+                          )}
+                          {d.recebeVr && (
+                            <span className="inline-block text-[9px] font-black px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
+                              + VR
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
+
+                    {Array.from({ length: vaziosFim }).map((_, idx) => (
+                      <div
+                        key={`empty-end-${idx}`}
+                        className="p-2.5 rounded-xl border border-dashed border-slate-800/60 bg-slate-950/30 min-h-[76px]"
+                      />
+                    ))}
+                  </div>
                 </div>
-              )
-            })}
-          </div>
+              </div>
+            )
+          })()}
         </div>
       )}
 
