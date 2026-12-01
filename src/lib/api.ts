@@ -4066,37 +4066,50 @@ export const api = {
     }
   },
 
+  // Cache curto para evitar ficar esperando timeout repetido quando o daemon local 3333 não está rodando
+  _localSqlOfflineUntil: 0 as number,
+
   // Helper para consulta direta ao SQL Server (dbSuporte) para Tickets
   async _fetchTicketsSql(action: string, options?: { id?: string; method?: string; body?: any }): Promise<any> {
     const method = options?.method || 'GET'
     const idQuery = options?.id ? `&id=${encodeURIComponent(options.id)}` : ''
     const payload = options?.body ? JSON.stringify(options.body) : undefined
     const headers = { 'Content-Type': 'application/json' }
+    const agora = Date.now()
 
-    // 1. Tentar serviço direto SQL Server local (porta 3333)
+    // 1. Tentar serviço direto SQL Server local (porta 3333 — Connection Pool persistente ~50ms)
+    if (agora > this._localSqlOfflineUntil) {
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 2000)
+        const res = await fetch(`http://127.0.0.1:3333/api/tickets-sql?action=${action}${idQuery}`, {
+          method,
+          headers,
+          body: payload,
+          signal: ctrl.signal
+        })
+        clearTimeout(tid)
+        if (res.ok) {
+          const data = await res.json()
+          if (data.ok) return data
+        }
+      } catch (_) {
+        // Evita desperdiçar 2s em cada clique se o usuário não tiver o serviço local 3333
+        this._localSqlOfflineUntil = Date.now() + 60_000
+      }
+    }
+
+    // 2. Se local não respondeu, tentar rota da API (/api/tickets-sql) com timeout curto (4s)
     try {
       const ctrl = new AbortController()
-      const tid = setTimeout(() => ctrl.abort(), 2500)
-      const res = await fetch(`http://127.0.0.1:3333/api/tickets-sql?action=${action}${idQuery}`, {
+      const tid = setTimeout(() => ctrl.abort(), 4000)
+      const res = await fetch(`/api/tickets-sql?action=${action}${idQuery}`, {
         method,
         headers,
         body: payload,
         signal: ctrl.signal
       })
       clearTimeout(tid)
-      if (res.ok) {
-        const data = await res.json()
-        if (data.ok) return data
-      }
-    } catch (_) {}
-
-    // 2. Se local não respondeu, tentar rota da API (/api/tickets-sql)
-    try {
-      const res = await fetch(`/api/tickets-sql?action=${action}${idQuery}`, {
-        method,
-        headers,
-        body: payload
-      })
       if (res.ok) {
         const data = await res.json()
         if (data.ok) return data
@@ -4327,17 +4340,17 @@ export const api = {
 
   // --- Tickets (Chamados de Suporte) ---
   async getTickets(): Promise<Ticket[]> {
-    const sqlData = await this._fetchTicketsSql('getAll')
-    if (Array.isArray(sqlData?.tickets) && sqlData.tickets.length > 0) {
+    const sqlData = await this._fetchTicketsSql('getTickets')
+    if (Array.isArray(sqlData?.tickets)) {
       return sqlData.tickets
     }
     const { data, error } = await supabase
       .from('tickets')
-      .select('*')
+      .select('id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone, prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id, agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id, fechado_por_id, fechado_por_nome, created_at, updated_at')
       .order('created_at', { ascending: false })
 
     if (error) throw error
-    return data || []
+    return (data || []) as Ticket[]
   },
 
   async getTicketById(id: string): Promise<Ticket & { mensagens: TicketMensagem[]; anexos: TicketAnexo[] }> {
@@ -4394,18 +4407,26 @@ export const api = {
   },
 
   async updateTicket(id: string, updates: Partial<Ticket>): Promise<boolean> {
-    await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
-    const { error } = await supabase
+    const sqlRes = await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
+    const supaPromise = supabase
       .from('tickets')
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('id', id)
 
+    if (sqlRes?.ok) {
+      // Já persistido no SQL Server; espelha no Supabase em segundo plano sem travar a UI
+      supaPromise.then(() => {}, () => {})
+      return true
+    }
+
+    const { error } = await supaPromise
     if (error) throw error
     return true
   },
 
   // Marca o ticket como lido (deixa de aparecer como "Novo")
   async marcarTicketLido(id: string): Promise<boolean> {
+    this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates: { lido: true } } }).catch(() => {})
     const { error } = await supabase
       .from('tickets')
       .update({ lido: true })
@@ -4415,8 +4436,13 @@ export const api = {
   },
 
   async deleteTicket(id: string): Promise<boolean> {
-    await this._fetchTicketsSql('deleteTicket', { method: 'POST', body: { action: 'deleteTicket', id } })
-    const { error } = await supabase.from('tickets').delete().eq('id', id)
+    const sqlRes = await this._fetchTicketsSql('deleteTicket', { method: 'POST', body: { action: 'deleteTicket', id } })
+    const supaPromise = supabase.from('tickets').delete().eq('id', id)
+    if (sqlRes?.ok) {
+      supaPromise.then(() => {}, () => {})
+      return true
+    }
+    const { error } = await supaPromise
     if (error) throw error
     return true
   },

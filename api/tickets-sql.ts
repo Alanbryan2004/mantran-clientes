@@ -10,12 +10,34 @@ const SQL_CONFIG: sql.config = {
   server: process.env.SQL_SERVER_HOST || '56.126.50.39',
   port: Number(process.env.SQL_SERVER_PORT) || 39533,
   database: process.env.SQL_SERVER_DATABASE || 'dbSuporte',
+  pool: {
+    max: 5,
+    min: 0,
+    idleTimeoutMillis: 30000
+  },
   options: {
     encrypt: true,
     trustServerCertificate: true,
-    connectTimeout: 15000,
-    requestTimeout: 25000
+    connectTimeout: 2500,
+    requestTimeout: 10000
   }
+}
+
+const TICKETS_LIST_COLS = `
+  id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone,
+  prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id,
+  agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id,
+  fechado_por_id, fechado_por_nome, created_at, updated_at
+`
+
+let cachedPool: sql.ConnectionPool | null = null
+
+async function getPool(): Promise<sql.ConnectionPool> {
+  if (cachedPool && cachedPool.connected) return cachedPool
+  const poolInstance = new sql.ConnectionPool(SQL_CONFIG)
+  poolInstance.on('error', () => { cachedPool = null })
+  cachedPool = await poolInstance.connect()
+  return cachedPool
 }
 
 function normalizarRow(r: any) {
@@ -47,15 +69,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return
   }
 
-  let pool: sql.ConnectionPool | null = null
+  const action = String(req.query.action || req.body?.action || 'getTickets')
 
   try {
-    const poolInstance = new sql.ConnectionPool(SQL_CONFIG)
-    pool = await poolInstance.connect()
-
-    const action = req.query.action || req.body?.action || 'getAll'
+    const pool = await getPool()
 
     if (req.method === 'GET') {
+      if (action === 'getTickets') {
+        const resTickets = await pool.request().query(`SELECT ${TICKETS_LIST_COLS} FROM tickets ORDER BY created_at DESC`)
+        res.status(200).json({
+          ok: true,
+          fonte: 'SQL Server (dbSuporte)',
+          tickets: (resTickets.recordset || []).map(normalizarRow)
+        })
+        return
+      }
+
       if (action === 'getAll') {
         const [
           resTickets,
@@ -69,7 +98,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           resAgentes,
           resTecnicos
         ] = await Promise.all([
-          pool.request().query("SELECT * FROM tickets ORDER BY created_at DESC"),
+          pool.request().query(`SELECT ${TICKETS_LIST_COLS} FROM tickets ORDER BY created_at DESC`),
           pool.request().query("SELECT * FROM ticket_contatos ORDER BY nome ASC"),
           pool.request().query("SELECT * FROM ticket_tipos ORDER BY nome ASC"),
           pool.request().query("SELECT * FROM ticket_classificacoes ORDER BY nome ASC"),
@@ -437,8 +466,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     res.status(400).json({ ok: false, erro: `Ação não reconhecida: ${action}` })
   } catch (err: any) {
+    cachedPool = null
     console.warn('Erro ao consultar SQL Server dbSuporte para Tickets:', err.message)
-    // Fallback para Supabase
+
+    // Para POST, retorna rápido sem fazer 10 SELECTs no fallback (o cliente persiste no Supabase direto)
+    if (req.method !== 'GET') {
+      res.status(503).json({ ok: false, erro: err.message || 'SQL Server indisponível' })
+      return
+    }
+
+    // Fallback enxuto por ação para Supabase
     try {
       const { createClient } = await import('@supabase/supabase-js')
       const supa = createClient(
@@ -446,10 +483,60 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ZCYndadkUgmhVx7FdDxdJA_KeooUPsk'
       )
 
+      const listCols = 'id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone, prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id, agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id, fechado_por_id, fechado_por_nome, created_at, updated_at'
+
+      if (action === 'getTickets') {
+        const { data } = await supa.from('tickets').select(listCols).order('created_at', { ascending: false })
+        res.status(200).json({ ok: true, fonte: 'Supabase (Fallback)', tickets: data || [] })
+        return
+      }
+
+      if (action === 'getContatos') {
+        const { data } = await supa.from('ticket_contatos').select('*').order('nome', { ascending: true })
+        res.status(200).json({ ok: true, fonte: 'Supabase (Fallback)', contatos: data || [] })
+        return
+      }
+
+      if (action === 'getCadastros') {
+        const [resTipos, resClas, resGrupos, resDeps] = await Promise.all([
+          supa.from('ticket_tipos').select('*').order('nome', { ascending: true }),
+          supa.from('ticket_classificacoes').select('*').order('nome', { ascending: true }),
+          supa.from('ticket_grupos').select('*').order('nome', { ascending: true }),
+          supa.from('ticket_departamentos').select('*').order('nome', { ascending: true })
+        ])
+        res.status(200).json({
+          ok: true,
+          fonte: 'Supabase (Fallback)',
+          cadastros: {
+            tipos: resTipos.data || [],
+            classificacoes: resClas.data || [],
+            grupos: resGrupos.data || [],
+            departamentos: resDeps.data || []
+          }
+        })
+        return
+      }
+
+      if (action === 'getTicketById') {
+        const ticketId = String(req.query.id || '').trim()
+        const [{ data: t }, { data: m }, { data: a }, { data: h }] = await Promise.all([
+          supa.from('tickets').select('*').eq('id', ticketId).single(),
+          supa.from('ticket_mensagens').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+          supa.from('ticket_anexos').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: true }),
+          supa.from('ticket_historico').select('*').eq('ticket_id', ticketId).order('created_at', { ascending: false })
+        ])
+        if (!t) {
+          res.status(404).json({ ok: false, erro: 'Ticket não encontrado' })
+          return
+        }
+        res.status(200).json({ ok: true, fonte: 'Supabase (Fallback)', ticket: { ...t, mensagens: m || [], anexos: a || [], historico: h || [] } })
+        return
+      }
+
       const [
         resTickets, resContatos, resTipos, resClas, resGrupos, resDeps, resClientes, resLeo, resAgentes, resTecnicos
       ] = await Promise.all([
-        supa.from('tickets').select('*').order('created_at', { ascending: false }),
+        supa.from('tickets').select(listCols).order('created_at', { ascending: false }),
         supa.from('ticket_contatos').select('*').order('nome', { ascending: true }),
         supa.from('ticket_tipos').select('*').order('nome', { ascending: true }),
         supa.from('ticket_classificacoes').select('*').order('nome', { ascending: true }),
@@ -479,10 +566,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       })
     } catch (fallbackErr: any) {
       res.status(500).json({ ok: false, erro: fallbackErr.message || 'Erro ao consultar tickets' })
-    }
-  } finally {
-    if (pool) {
-      try { await pool.close() } catch (_) {}
     }
   }
 }

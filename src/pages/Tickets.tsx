@@ -315,8 +315,8 @@ function TicketsAgente() {
   // Cadastros auxiliares
   const [cadastros, setCadastros] = useState<{ tipos: any[]; classificacoes: any[]; grupos: any[]; departamentos: any[] }>({ tipos: [], classificacoes: [], grupos: [], departamentos: [] })
 
-  const fetchTickets = async () => {
-    setLoading(true)
+  const fetchTickets = async (silencioso = false) => {
+    if (!silencioso && tickets.length === 0) setLoading(true)
     try {
       const data = await api.getTickets()
       setTickets(data)
@@ -6932,30 +6932,32 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
   }
 
   const atualizarPropriedade = async (updates: Partial<Ticket>, opts?: { suprimirEmailFechamento?: boolean }) => {
+    const anterior = ticket
+    const usuarioNome = user?.nome || user?.login || 'Usuário'
+    const usuarioId = user?.id || null
+    // Encerramento = marcar como Resolvido ou Fechado (ambos contam no dashboard).
+    const encerrados = ['Resolvido', 'Fechado']
+    const vaiFechar = !!updates.status && encerrados.includes(updates.status)
+      && anterior && !encerrados.includes(anterior.status)
+
+    // Regra: ao ENCERRAR o chamado (Resolvido/Fechado), o Agente Responsável
+    // passa a ser quem encerrou, e registramos quem encerrou (fechado_por_*).
+    const updatesFinais: Partial<Ticket> = { ...updates }
+    if (vaiFechar) {
+      updatesFinais.agente_id = usuarioId
+      updatesFinais.agente_nome = usuarioNome
+      updatesFinais.fechado_por_id = usuarioId
+      updatesFinais.fechado_por_nome = usuarioNome
+    }
+
+    // Atualização otimista instantânea (0ms na UI) — reverte se a gravação falhar
+    setTicket(prev => prev ? { ...prev, ...updatesFinais } : prev)
+
     try {
-      const anterior = ticket
-      const usuarioNome = user?.nome || user?.login || 'Usuário'
-      const usuarioId = user?.id || null
-      // Encerramento = marcar como Resolvido ou Fechado (ambos contam no dashboard).
-      const encerrados = ['Resolvido', 'Fechado']
-      const vaiFechar = !!updates.status && encerrados.includes(updates.status)
-        && anterior && !encerrados.includes(anterior.status)
-
-      // Regra: ao ENCERRAR o chamado (Resolvido/Fechado), o Agente Responsável
-      // passa a ser quem encerrou, e registramos quem encerrou (fechado_por_*).
-      const updatesFinais: Partial<Ticket> = { ...updates }
-      if (vaiFechar) {
-        updatesFinais.agente_id = usuarioId
-        updatesFinais.agente_nome = usuarioNome
-        updatesFinais.fechado_por_id = usuarioId
-        updatesFinais.fechado_por_nome = usuarioNome
-      }
-
       await api.updateTicket(ticketId, updatesFinais)
-      setTicket(prev => prev ? { ...prev, ...updatesFinais } : prev)
       onChange()
 
-      // ---- Histórico: registra os eventos relevantes desta alteração ----
+      // ---- Histórico: registra os eventos relevantes desta alteração em paralelo ----
       const registros: { tipo: 'agente' | 'tecnico' | 'status' | 'fechamento'; descricao: string }[] = []
       if (anterior) {
         // Troca de Agente Responsável (ignora a troca automática do fechamento, tratada abaixo)
@@ -6980,14 +6982,15 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
         }
       }
       if (registros.length) {
-        await Promise.all(registros.map(r => api.addTicketHistorico({
+        Promise.all(registros.map(r => api.addTicketHistorico({
           ticket_id: ticketId,
           tipo: r.tipo,
           descricao: r.descricao,
           usuario_id: usuarioId,
           usuario_nome: usuarioNome
-        }).catch(() => {})))
-        api.getTicketHistorico(ticketId).then(setHistoricoTicket).catch(() => {})
+        }).catch(() => {}))).then(() => {
+          api.getTicketHistorico(ticketId).then(setHistoricoTicket).catch(() => {})
+        })
       }
 
       // Ao mudar o status para "Fechado", envia e-mail de encerramento ao cliente
@@ -7018,6 +7021,8 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
         }
       }
     } catch (err: any) {
+      // Reverte estado visual se houver falha na gravação
+      if (anterior) setTicket(anterior)
       alert('Erro ao atualizar: ' + (err.message || 'Desconhecido'))
     }
   }
