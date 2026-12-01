@@ -234,11 +234,32 @@ export async function registrarVisualizacaoFaq(
       usuario_id: user?.id || null,
       usuario_nome: user?.nome || user?.login || 'Visitante',
       cliente_nome: clienteNome,
-      origem: origem || 'web',
-      created_at: new Date().toISOString()
+      origem: origem || 'web'
     }
 
-    await supabase.from('faq_visualizacoes').insert(payload)
+    // Registra a visualização 100% no SQL Server (sem gravar no Supabase)
+    const body = JSON.stringify({ action: 'registrarVisualizacao', payload })
+    const headers = { 'Content-Type': 'application/json' }
+    let gravouLocal = false
+    try {
+      const ctrl = new AbortController()
+      const tid = setTimeout(() => ctrl.abort(), 2000)
+      const res = await fetch('http://127.0.0.1:3333/api/faq-sql?action=registrarVisualizacao', {
+        method: 'POST',
+        headers,
+        body,
+        signal: ctrl.signal
+      })
+      clearTimeout(tid)
+      if (res.ok) gravouLocal = true
+    } catch {}
+    if (!gravouLocal) {
+      await fetch('/api/faq-sql?action=registrarVisualizacao', {
+        method: 'POST',
+        headers,
+        body
+      }).catch(() => {})
+    }
   } catch {
     // Tolerante
   }

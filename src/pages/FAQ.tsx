@@ -4,7 +4,7 @@ import {
   BookOpen, Search, Plus, Pencil, Trash2, X, Save, ChevronRight,
   Image as ImageIcon, GripVertical, Bold, FolderPlus, ArrowLeft,
   FileCode, Upload, CheckCircle2, AlertCircle, Loader2, Sparkles, FileText,
-  Share2, Check, Link2, Maximize2, Minimize2, Download
+  Share2, Check, Link2, Maximize2, Minimize2, Download, Database
 } from 'lucide-react'
 import { api, type FaqCategoria, type FaqProcedimento, type FaqPasso, type FaqBotao } from '../lib/api'
 import { getLoggedUser, canEditFaq } from '../lib/auth'
@@ -456,7 +456,13 @@ export function FAQ() {
             />
           </div>
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight">FAQ — Como fazer no Mantran</h1>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2 flex-wrap">
+              <span>FAQ — Como fazer no Mantran</span>
+              <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-2xs">
+                <Database className="w-3 h-3 text-emerald-600" />
+                100% SQL Server
+              </span>
+            </h1>
             <p className="text-[11px] sm:text-xs text-slate-500">Procedimentos passo a passo. Busque ou escolha um item ao lado.</p>
           </div>
         </div>

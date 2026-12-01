@@ -5992,81 +5992,103 @@ export const api = {
     }
   },
 
-  // ===================== FAQ / Wiki de Procedimentos =====================
+  // ===================== FAQ / Wiki de Procedimentos (100% SQL Server) =====================
+  // Banco de dados do FAQ desvinculado do Supabase — usa exclusivamente SQL Server (dbSuporte).
+  // Storage de imagens/arquivos permanece em uploadFaqImagem / uploadFaqArquivo.
+  async _fetchFaqSql(action: string, options?: { method?: string; body?: any }): Promise<any> {
+    const method = options?.method || 'GET'
+    const payload = options?.body ? JSON.stringify(options.body) : undefined
+    const headers = { 'Content-Type': 'application/json' }
+    let ultimoErro = ''
+
+    // 1. Tentar serviço direto SQL Server local (porta 3333 — rede interna / VPN)
+    try {
+      const ctrl = new AbortController()
+      const tid = setTimeout(() => ctrl.abort(), 3500)
+      const res = await fetch(`http://127.0.0.1:3333/api/faq-sql?action=${encodeURIComponent(action)}`, {
+        method,
+        headers,
+        body: payload,
+        signal: ctrl.signal
+      })
+      clearTimeout(tid)
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok) return data
+      if (data?.erro) ultimoErro = data.erro
+    } catch (_) {}
+
+    // 2. Rota da API (/api/faq-sql -> SQL Server dbSuporte)
+    try {
+      const res = await fetch(`/api/faq-sql?action=${encodeURIComponent(action)}`, {
+        method,
+        headers,
+        body: payload
+      })
+      const data = await res.json().catch(() => null)
+      if (res.ok && data?.ok) return data
+      if (data?.erro) ultimoErro = data.erro
+    } catch (err: any) {
+      ultimoErro = err?.message || ultimoErro
+    }
+
+    throw new Error(
+      ultimoErro || 'Não foi possível conectar ao SQL Server (dbSuporte) para carregar o FAQ.'
+    )
+  },
 
   // Carrega o FAQ inteiro: categorias (ordenadas) com seus procedimentos,
-  // e cada procedimento com seus passos ordenados.
+  // e cada procedimento com seus passos ordenados — 100% SQL Server.
   async getFaqCompleto(): Promise<FaqCategoria[]> {
-    const { data: categorias, error: errCat } = await supabase
-      .from('faq_categorias')
-      .select('*')
-      .eq('ativo', true)
-      .order('ordem', { ascending: true })
-    if (errCat) throw errCat
-
-    const { data: procedimentos, error: errProc } = await supabase
-      .from('faq_procedimentos')
-      .select('*')
-      .eq('ativo', true)
-      .order('ordem', { ascending: true })
-    if (errProc) throw errProc
-
-    const { data: passos, error: errPassos } = await supabase
-      .from('faq_passos')
-      .select('*')
-      .order('ordem', { ascending: true })
-    if (errPassos) throw errPassos
+    const res = await this._fetchFaqSql('getCompleto')
+    const categorias = res.categorias || []
+    const procedimentos = res.procedimentos || []
+    const passos = res.passos || []
 
     const passosPorProc = new Map<string, FaqPasso[]>()
-    ;(passos || []).forEach((p: any) => {
+    passos.forEach((p: any) => {
       const arr = passosPorProc.get(p.procedimento_id) || []
       arr.push(p)
       passosPorProc.set(p.procedimento_id, arr)
     })
 
     const procPorCat = new Map<string, FaqProcedimento[]>()
-    ;(procedimentos || []).forEach((pr: any) => {
+    procedimentos.forEach((pr: any) => {
       const comPassos = { ...pr, botoes: parseFaqBotoes(pr.botoes), passos: passosPorProc.get(pr.id) || [] }
       const arr = procPorCat.get(pr.categoria_id) || []
       arr.push(comPassos)
       procPorCat.set(pr.categoria_id, arr)
     })
 
-    return (categorias || []).map((c: any) => ({
+    return categorias.map((c: any) => ({
       ...c,
       procedimentos: procPorCat.get(c.id) || []
     }))
   },
 
-  // --- Categorias ---
+  // --- Categorias (SQL Server) ---
   async createFaqCategoria(payload: { nome: string; modulo?: string | null; ordem?: number }): Promise<FaqCategoria> {
-    const insert: any = { nome: payload.nome.trim(), ordem: payload.ordem ?? 0 }
-    if (payload.modulo !== undefined) insert.modulo = payload.modulo?.trim() || null
-    const { data, error } = await supabase
-      .from('faq_categorias')
-      .insert(insert)
-      .select()
-      .single()
-    if (error) throw error
-    return data
+    const res = await this._fetchFaqSql('createCategoria', {
+      method: 'POST',
+      body: { action: 'createCategoria', payload }
+    })
+    return res.categoria
   },
 
   async updateFaqCategoria(id: string, payload: { nome?: string; modulo?: string | null; ordem?: number; ativo?: boolean }): Promise<void> {
-    const patch: any = { updated_at: new Date().toISOString() }
-    if (payload.nome !== undefined) patch.nome = payload.nome.trim()
-    if (payload.modulo !== undefined) patch.modulo = payload.modulo?.trim() || null
-    if (payload.ordem !== undefined) patch.ordem = payload.ordem
-    if (payload.ativo !== undefined) patch.ativo = payload.ativo
-    const { error } = await supabase.from('faq_categorias').update(patch).eq('id', id)
-    if (error) throw error
+    await this._fetchFaqSql('updateCategoria', {
+      method: 'POST',
+      body: { action: 'updateCategoria', id, payload }
+    })
   },
 
   async deleteFaqCategoria(id: string): Promise<void> {
-    const { error } = await supabase.from('faq_categorias').delete().eq('id', id)
-    if (error) throw error
+    await this._fetchFaqSql('deleteCategoria', {
+      method: 'POST',
+      body: { action: 'deleteCategoria', id }
+    })
   },
 
-  // --- Procedimentos ---
+  // --- Procedimentos (SQL Server) ---
   async createFaqProcedimento(payload: {
     categoria_id: string
     titulo: string
@@ -6077,26 +6099,17 @@ export const api = {
     criado_por_id?: string | null
     criado_por_nome?: string | null
   }): Promise<FaqProcedimento> {
-    const base: any = {
-      categoria_id: payload.categoria_id,
-      titulo: payload.titulo.trim(),
-      descricao: payload.descricao || null,
-      caminho_menu: payload.caminho_menu || null,
-      ordem: payload.ordem ?? 0,
-      criado_por_id: payload.criado_por_id || null,
-      criado_por_nome: payload.criado_por_nome || null
-    }
-    let { data, error } = await supabase
-      .from('faq_procedimentos')
-      .insert({ ...base, botoes: limparFaqBotoes(payload.botoes) })
-      .select()
-      .single()
-    // Coluna botoes ainda não criada no banco: grava sem ela
-    if (error && /botoes/i.test(error.message || '')) {
-      console.warn('Coluna botoes ausente em faq_procedimentos. Execute scripts/adicionar_botoes_faq.sql')
-      ;({ data, error } = await supabase.from('faq_procedimentos').insert(base).select().single())
-    }
-    if (error) throw error
+    const res = await this._fetchFaqSql('createProcedimento', {
+      method: 'POST',
+      body: {
+        action: 'createProcedimento',
+        payload: {
+          ...payload,
+          botoes: limparFaqBotoes(payload.botoes)
+        }
+      }
+    })
+    const data = res.procedimento
     return { ...data, botoes: parseFaqBotoes(data.botoes) }
   },
 
@@ -6109,45 +6122,30 @@ export const api = {
     ativo?: boolean
     botoes?: FaqBotao[]
   }): Promise<void> {
-    const patch: any = { updated_at: new Date().toISOString() }
-    if (payload.categoria_id !== undefined) patch.categoria_id = payload.categoria_id
-    if (payload.titulo !== undefined) patch.titulo = payload.titulo.trim()
-    if (payload.descricao !== undefined) patch.descricao = payload.descricao
-    if (payload.caminho_menu !== undefined) patch.caminho_menu = payload.caminho_menu
-    if (payload.ordem !== undefined) patch.ordem = payload.ordem
-    if (payload.ativo !== undefined) patch.ativo = payload.ativo
-    const comBotoes = payload.botoes !== undefined
-      ? { ...patch, botoes: limparFaqBotoes(payload.botoes) }
-      : patch
-    let { error } = await supabase.from('faq_procedimentos').update(comBotoes).eq('id', id)
-    // Coluna botoes ainda não criada no banco: grava sem ela
-    if (error && /botoes/i.test(error.message || '')) {
-      console.warn('Coluna botoes ausente em faq_procedimentos. Execute scripts/adicionar_botoes_faq.sql')
-      ;({ error } = await supabase.from('faq_procedimentos').update(patch).eq('id', id))
+    const bodyPayload: any = { ...payload }
+    if (payload.botoes !== undefined) {
+      bodyPayload.botoes = limparFaqBotoes(payload.botoes)
     }
-    if (error) throw error
+    await this._fetchFaqSql('updateProcedimento', {
+      method: 'POST',
+      body: { action: 'updateProcedimento', id, payload: bodyPayload }
+    })
   },
 
   async deleteFaqProcedimento(id: string): Promise<void> {
-    const { error } = await supabase.from('faq_procedimentos').delete().eq('id', id)
-    if (error) throw error
+    await this._fetchFaqSql('deleteProcedimento', {
+      method: 'POST',
+      body: { action: 'deleteProcedimento', id }
+    })
   },
 
-  // --- Passos ---
-  // Substitui todos os passos de um procedimento pela lista informada (abordagem simples
-  // para o editor: apaga os existentes e reinsere na ordem atual).
+  // --- Passos (SQL Server) ---
+  // Substitui todos os passos de um procedimento pela lista informada (em transação no SQL Server).
   async salvarFaqPassos(procedimentoId: string, passos: { texto: string; imagem_url: string | null }[]): Promise<void> {
-    const { error: errDel } = await supabase.from('faq_passos').delete().eq('procedimento_id', procedimentoId)
-    if (errDel) throw errDel
-    if (!passos || passos.length === 0) return
-    const linhas = passos.map((p, i) => ({
-      procedimento_id: procedimentoId,
-      ordem: i + 1,
-      texto: p.texto || null,
-      imagem_url: p.imagem_url || null
-    }))
-    const { error: errIns } = await supabase.from('faq_passos').insert(linhas)
-    if (errIns) throw errIns
+    await this._fetchFaqSql('salvarPassos', {
+      method: 'POST',
+      body: { action: 'salvarPassos', procedimentoId, passos }
+    })
   },
 
   // Upload de imagem do passo no Supabase Storage (bucket "faq"). Retorna a URL pública.
