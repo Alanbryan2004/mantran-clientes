@@ -61,6 +61,7 @@ import {
 import { getLoggedUser, isAdminUser, updateLoggedUserFoto, updateLoggedUserDataNascimento, updateLoggedUserEmails, updateLoggedUserAssinatura } from '../lib/auth'
 import { ControlePontoModal } from '../components/ControlePontoModal'
 import { HistoricoPontoColaboradorModal } from '../components/HistoricoPontoColaboradorModal'
+import { FeriasDatePicker, type FeriasBloqueioPeriodo } from '../components/FeriasDatePicker'
 import { calcularBancoHoras, formatSaldo } from '../lib/bancoHoras'
 import clsx from 'clsx'
 
@@ -1142,6 +1143,8 @@ export function RH() {
       const d = new Date(dataStr + 'T00:00:00')
       d.setDate(d.getDate() + 14)
       setQ1Fim(d.toISOString().split('T')[0])
+    } else {
+      setQ1Fim('')
     }
   }
 
@@ -1151,6 +1154,8 @@ export function RH() {
       const d = new Date(dataStr + 'T00:00:00')
       d.setDate(d.getDate() + 14)
       setQ2Fim(d.toISOString().split('T')[0])
+    } else {
+      setQ2Fim('')
     }
   }
 
@@ -5857,10 +5862,35 @@ export function RH() {
             {(() => {
               const targetUserId = feriasUsuarioId || user?.id || 'temp'
               const targetUserNome = feriasUsuarioNome || user?.nome || user?.login || 'Colaborador'
+              const targetNomeLower = targetUserNome.toLowerCase()
               const conflitoQ1 = checkConflitoPeriodo(q1Inicio, q1Fim, 1, targetUserId, targetUserNome)
               const conflitoQ2 = q2Inicio && q2Fim ? checkConflitoPeriodo(q2Inicio, q2Fim, 2, targetUserId, targetUserNome) : null
               const temConflito = !!conflitoQ1 || !!conflitoQ2
               const conflitoAtivo = conflitoQ1 || conflitoQ2
+
+              // Monta a lista de períodos já ocupados por outros colaboradores para destacar no calendário
+              const bloqueiosOutrosColaboradores: FeriasBloqueioPeriodo[] = []
+              for (const f of todasFeriasEquipe) {
+                if (f.status === 'Reprovado') continue
+                if (editingFeriasId && f.id === editingFeriasId) continue
+                if (f.usuario_id === targetUserId || (targetNomeLower && f.usuario_nome?.toLowerCase() === targetNomeLower)) continue
+                if (f.quinzena_1_inicio && f.quinzena_1_fim) {
+                  bloqueiosOutrosColaboradores.push({
+                    inicio: f.quinzena_1_inicio,
+                    fim: f.quinzena_1_fim,
+                    funcionarioNome: f.usuario_nome,
+                    status: f.status
+                  })
+                }
+                if (f.quinzena_2_inicio && f.quinzena_2_fim) {
+                  bloqueiosOutrosColaboradores.push({
+                    inicio: f.quinzena_2_inicio,
+                    fim: f.quinzena_2_fim,
+                    funcionarioNome: f.usuario_nome,
+                    status: f.status
+                  })
+                }
+              }
 
               return (
                 <form onSubmit={handleSalvarFerias} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
@@ -5948,28 +5978,37 @@ export function RH() {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-400 mb-1">Data Início</label>
-                        <input
-                          type="date"
+                        <FeriasDatePicker
                           value={q1Inicio}
-                          onChange={e => handleQ1InicioChange(e.target.value)}
+                          onChange={handleQ1InicioChange}
+                          bloqueios={bloqueiosOutrosColaboradores}
+                          rangeInicio={q1Inicio}
+                          rangeFim={q1Fim}
+                          outroRangeInicio={q2Inicio}
+                          outroRangeFim={q2Fim}
+                          outroRangeLabel="2ª Quinzena"
+                          isInicio
+                          accent="brand"
+                          hasError={!!conflitoQ1}
                           required
-                          className={clsx(
-                            "w-full px-3 py-2 rounded-lg bg-slate-900 border text-white text-xs font-medium focus:outline-none",
-                            conflitoQ1 ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
-                          )}
+                          defaultYear={anoVigencia}
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-400 mb-1">Data Fim (15º dia)</label>
-                        <input
-                          type="date"
+                        <FeriasDatePicker
                           value={q1Fim}
-                          onChange={e => setQ1Fim(e.target.value)}
+                          onChange={setQ1Fim}
+                          bloqueios={bloqueiosOutrosColaboradores}
+                          rangeInicio={q1Inicio}
+                          rangeFim={q1Fim}
+                          outroRangeInicio={q2Inicio}
+                          outroRangeFim={q2Fim}
+                          outroRangeLabel="2ª Quinzena"
+                          accent="brand"
+                          hasError={!!conflitoQ1}
                           required
-                          className={clsx(
-                            "w-full px-3 py-2 rounded-lg bg-slate-900 border text-white text-xs font-medium focus:outline-none",
-                            conflitoQ1 ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
-                          )}
+                          defaultYear={anoVigencia}
                         />
                       </div>
                     </div>
@@ -5993,26 +6032,35 @@ export function RH() {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-400 mb-1">Data Início</label>
-                        <input
-                          type="date"
+                        <FeriasDatePicker
                           value={q2Inicio}
-                          onChange={e => handleQ2InicioChange(e.target.value)}
-                          className={clsx(
-                            "w-full px-3 py-2 rounded-lg bg-slate-900 border text-white text-xs font-medium focus:outline-none",
-                            conflitoQ2 ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-teal-500"
-                          )}
+                          onChange={handleQ2InicioChange}
+                          bloqueios={bloqueiosOutrosColaboradores}
+                          rangeInicio={q2Inicio}
+                          rangeFim={q2Fim}
+                          outroRangeInicio={q1Inicio}
+                          outroRangeFim={q1Fim}
+                          outroRangeLabel="1ª Quinzena"
+                          isInicio
+                          accent="teal"
+                          hasError={!!conflitoQ2}
+                          defaultYear={anoVigencia}
                         />
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-400 mb-1">Data Fim (15º dia)</label>
-                        <input
-                          type="date"
+                        <FeriasDatePicker
                           value={q2Fim}
-                          onChange={e => setQ2Fim(e.target.value)}
-                          className={clsx(
-                            "w-full px-3 py-2 rounded-lg bg-slate-900 border text-white text-xs font-medium focus:outline-none",
-                            conflitoQ2 ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-teal-500"
-                          )}
+                          onChange={setQ2Fim}
+                          bloqueios={bloqueiosOutrosColaboradores}
+                          rangeInicio={q2Inicio}
+                          rangeFim={q2Fim}
+                          outroRangeInicio={q1Inicio}
+                          outroRangeFim={q1Fim}
+                          outroRangeLabel="1ª Quinzena"
+                          accent="teal"
+                          hasError={!!conflitoQ2}
+                          defaultYear={anoVigencia}
                         />
                       </div>
                     </div>
