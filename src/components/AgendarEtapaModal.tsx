@@ -1,11 +1,13 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import {
   X, Calendar as CalendarIcon, Clock, UserCheck, AlertCircle, CheckCircle2,
-  History, Loader2, RefreshCw, Lock, Info
+  History, Loader2, RefreshCw, Lock, Info, ChevronLeft, ChevronRight
 } from 'lucide-react'
 import clsx from 'clsx'
 import { api } from '../lib/api'
 import { getLoggedUser, isClienteUser } from '../lib/auth'
+import { getMotivoNaoUtil } from '../lib/feriados'
 
 interface Props {
   isOpen: boolean
@@ -16,6 +18,15 @@ interface Props {
   nomeEtapaNormalizado: string
   agendamentoAtual?: any | null
 }
+
+const EXPEDIENTE_INICIO_MIN = 8 * 60   // 08:00
+const EXPEDIENTE_FIM_MIN = 18 * 60     // 18:00
+
+const MESES_CAL = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+]
+const DIAS_SEMANA_CAL = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S']
 
 const SLOTS_PADRAO = [
   { ini: '08:00', fim: '09:00' },
@@ -39,16 +50,53 @@ function extrairHoraLocalHM(d: Date): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function somarUmaHora(hm: string): string {
+function formatBrYmd(ymd: string): string {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ''
+  const [y, m, d] = ymd.split('-')
+  return `${d}/${m}/${y}`
+}
+
+function hmParaMinutos(hm: string): number {
+  if (!hm || !hm.includes(':')) return -1
   const [h, m] = hm.split(':').map(Number)
-  if (isNaN(h) || isNaN(m)) return '10:00'
-  const totalMin = h * 60 + m + 60
-  const nh = Math.min(23, Math.floor(totalMin / 60))
+  if (isNaN(h) || isNaN(m)) return -1
+  return h * 60 + m
+}
+
+function somarUmaHoraNoExpediente(hm: string): string {
+  const minIni = hmParaMinutos(hm)
+  if (minIni < 0) return '10:00'
+  const totalMin = Math.min(EXPEDIENTE_FIM_MIN, minIni + 60)
+  const nh = Math.floor(totalMin / 60)
   const nm = totalMin % 60
   return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`
 }
 
-function calcularProximoHorarioValidoCliente(): { horaIni: string; horaFim: string } {
+function parseYmdLocal(ymd: string): Date | null {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(y, m - 1, d, 12, 0, 0, 0)
+}
+
+function verificarDiaNaoUtilYmd(ymd: string): { bloqueado: boolean; motivoTexto: string } {
+  const dt = parseYmdLocal(ymd)
+  if (!dt) return { bloqueado: false, motivoTexto: '' }
+  const info = getMotivoNaoUtil(dt)
+  if (info.motivo === 'sabado') return { bloqueado: true, motivoTexto: 'Sábado (fora do expediente)' }
+  if (info.motivo === 'domingo') return { bloqueado: true, motivoTexto: 'Domingo (fora do expediente)' }
+  if (info.motivo === 'feriado') return { bloqueado: true, motivoTexto: `Feriado: ${info.feriado?.nome || 'Nacional'}` }
+  return { bloqueado: false, motivoTexto: '' }
+}
+
+function proximoDiaUtil(base: Date): Date {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 12, 0, 0, 0)
+  while (getMotivoNaoUtil(d).motivo !== null) {
+    d.setDate(d.getDate() + 1)
+  }
+  return d
+}
+
+function calcularProximoHorarioValidoCliente(): { horaIni: string; horaFim: string; precisaProximoDia: boolean } {
   const agora = new Date()
   const minimo = new Date(agora.getTime() + 2 * 60 * 60 * 1000)
   const m = minimo.getMinutes()
@@ -59,10 +107,206 @@ function calcularProximoHorarioValidoCliente(): { horaIni: string; horaFim: stri
   } else {
     minimo.setSeconds(0, 0)
   }
+  const minAtual = minimo.getHours() * 60 + minimo.getMinutes()
+  // Se o mínimo + 1h ultrapassar 18:00 (ou virar o dia), joga para 08:00–09:00 do próximo dia útil
+  if (minimo.getDate() !== agora.getDate() || minAtual > EXPEDIENTE_FIM_MIN - 60) {
+    return { horaIni: '08:00', horaFim: '09:00', precisaProximoDia: true }
+  }
+  if (minAtual < EXPEDIENTE_INICIO_MIN) {
+    return { horaIni: '08:00', horaFim: '09:00', precisaProximoDia: false }
+  }
   const pad = (n: number) => String(n).padStart(2, '0')
   const horaIni = `${pad(minimo.getHours())}:${pad(minimo.getMinutes())}`
-  const horaFim = somarUmaHora(horaIni)
-  return { horaIni, horaFim }
+  const horaFim = somarUmaHoraNoExpediente(horaIni)
+  return { horaIni, horaFim, precisaProximoDia: false }
+}
+
+// Calendário customizado de dias úteis (bloqueia visualmente sábados, domingos e feriados)
+function DiaUtilDatePicker({
+  value,
+  minYmd,
+  onChange,
+  hasError
+}: {
+  value: string
+  minYmd?: string
+  onChange: (ymd: string) => void
+  hasError?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+
+  const getInitMonth = () => {
+    const dt = parseYmdLocal(value) || new Date()
+    return { year: dt.getFullYear(), month: dt.getMonth() }
+  }
+  const [viewMonth, setViewMonth] = useState(getInitMonth)
+
+  useEffect(() => {
+    if (!open) return
+    setViewMonth(getInitMonth())
+    const calc = () => {
+      if (!btnRef.current) return
+      const r = btnRef.current.getBoundingClientRect()
+      const popW = 290
+      const popH = 330
+      const margin = 12
+      const openAbove = window.innerHeight - r.bottom < popH && r.top > popH * 0.6
+      const top = openAbove
+        ? Math.max(margin, r.top - popH - 6)
+        : Math.min(window.innerHeight - popH - margin, r.bottom + 6)
+      const left = Math.max(margin, Math.min(r.left, window.innerWidth - popW - margin))
+      setPopoverPos({ top, left })
+    }
+    calc()
+    window.addEventListener('resize', calc)
+    window.addEventListener('scroll', calc, true)
+    return () => {
+      window.removeEventListener('resize', calc)
+      window.removeEventListener('scroll', calc, true)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!btnRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false)
+    }
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onEsc)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onEsc)
+    }
+  }, [open])
+
+  const cells = useMemo(() => {
+    const first = new Date(viewMonth.year, viewMonth.month, 1)
+    const start = new Date(viewMonth.year, viewMonth.month, 1 - first.getDay())
+    const arr: { ymd: string; day: number; inMonth: boolean; dow: number }[] = []
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
+      arr.push({
+        ymd: extrairDataLocalYMD(d),
+        day: d.getDate(),
+        inMonth: d.getMonth() === viewMonth.month,
+        dow: d.getDay()
+      })
+    }
+    return arr
+  }, [viewMonth])
+
+  const hojeYmd = extrairDataLocalYMD(new Date())
+
+  return (
+    <div className="relative">
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className={clsx(
+          'w-full px-3 py-2 rounded-lg bg-slate-900 border text-xs font-mono flex items-center justify-between gap-2 transition-colors cursor-pointer text-left',
+          hasError
+            ? 'border-red-500 text-red-200'
+            : open
+              ? 'border-brand-500 ring-2 ring-brand-500/20 text-slate-100'
+              : 'border-slate-700 hover:border-slate-600 text-slate-100'
+        )}
+      >
+        <span>{value ? formatBrYmd(value) : 'dd/mm/aaaa'}</span>
+        <CalendarIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+      </button>
+
+      {open && popoverPos && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popRef}
+          style={{ top: popoverPos.top, left: popoverPos.left }}
+          className="fixed z-[10100] w-[290px] rounded-2xl bg-slate-950 border border-slate-700 shadow-2xl p-3.5 animate-in fade-in zoom-in-95 duration-150"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-1 mb-2.5">
+            <button
+              type="button"
+              onClick={() => setViewMonth(v => v.month === 0 ? { year: v.year - 1, month: 11 } : { year: v.year, month: v.month - 1 })}
+              className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-bold text-white">
+              {MESES_CAL[viewMonth.month]} {viewMonth.year}
+            </span>
+            <button
+              type="button"
+              onClick={() => setViewMonth(v => v.month === 11 ? { year: v.year + 1, month: 0 } : { year: v.year, month: v.month + 1 })}
+              className="p-1 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 mb-1">
+            {DIAS_SEMANA_CAL.map((d, idx) => (
+              <div
+                key={idx}
+                className={clsx(
+                  'text-center text-[10px] font-bold py-0.5',
+                  idx === 0 || idx === 6 ? 'text-red-400/70' : 'text-slate-400'
+                )}
+              >
+                {d}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1">
+            {cells.map(c => {
+              const naoUtil = verificarDiaNaoUtilYmd(c.ymd)
+              const passado = !!(minYmd && c.ymd < minYmd)
+              const disabled = naoUtil.bloqueado || passado
+              const selected = value === c.ymd
+              const isToday = c.ymd === hojeYmd
+
+              return (
+                <button
+                  key={c.ymd}
+                  type="button"
+                  disabled={disabled}
+                  title={naoUtil.bloqueado ? naoUtil.motivoTexto : passado ? 'Data anterior não permitida' : formatBrYmd(c.ymd)}
+                  onClick={() => {
+                    onChange(c.ymd)
+                    setOpen(false)
+                  }}
+                  className={clsx(
+                    'h-8 w-full rounded-lg text-[11px] font-semibold flex items-center justify-center transition-all select-none',
+                    !c.inMonth && !selected && 'opacity-30',
+                    disabled
+                      ? 'bg-slate-900/40 text-slate-600 cursor-not-allowed line-through'
+                      : selected
+                        ? 'bg-brand-600 text-white font-black ring-2 ring-brand-400/50 cursor-pointer'
+                        : 'text-slate-200 hover:bg-slate-800 cursor-pointer',
+                    isToday && !selected && !disabled && 'ring-1 ring-sky-400/70'
+                  )}
+                >
+                  {c.day}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400">
+            <span>Seg a Sex • 08h00 às 18h00</span>
+            <span className="text-red-400/80 font-semibold">Sáb/Dom bloqueados</span>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  )
 }
 
 export function AgendarEtapaModal({
@@ -92,7 +336,7 @@ export function AgendarEtapaModal({
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
 
-  // Inicializa campos ao abrir o modal
+  // Inicializa campos ao abrir o modal (sempre garantindo dia útil e horário dentro do expediente 08:00–18:00)
   useEffect(() => {
     if (!isOpen || !etapa) return
     setErro('')
@@ -107,7 +351,8 @@ export function AgendarEtapaModal({
     } else {
       const amanha = new Date()
       amanha.setDate(amanha.getDate() + 1)
-      setDataYMD(extrairDataLocalYMD(amanha))
+      const diaUtil = proximoDiaUtil(amanha)
+      setDataYMD(extrairDataLocalYMD(diaUtil))
       setHoraInicio('09:00')
       setHoraFim('10:00')
     }
@@ -138,6 +383,17 @@ export function AgendarEtapaModal({
     return () => { ativo = false }
   }, [isOpen, dataYMD, analista.id, agendamentoAtual?.evento_calendario_id])
 
+  // Validação de dia útil (bloqueia Sábado, Domingo e Feriados)
+  const validacaoDia = useMemo(() => verificarDiaNaoUtilYmd(dataYMD), [dataYMD])
+
+  // Validação de horário comercial (segunda a sexta das 08:00 às 18:00)
+  const horarioForaExpediente = useMemo(() => {
+    const minI = hmParaMinutos(horaInicio)
+    const minF = hmParaMinutos(horaFim)
+    if (minI < 0 || minF < 0) return false
+    return minI < EXPEDIENTE_INICIO_MIN || minI >= EXPEDIENTE_FIM_MIN || minF <= EXPEDIENTE_INICIO_MIN || minF > EXPEDIENTE_FIM_MIN
+  }, [horaInicio, horaFim])
+
   // Verifica se um slot na data selecionada possui menos de 2 horas de diferença do horário atual (para perfil Cliente)
   const verificarSlotMenosDe2h = (iniHM: string): boolean => {
     if (!ehCliente || !dataYMD || !iniHM) return false
@@ -164,15 +420,21 @@ export function AgendarEtapaModal({
 
   const handleDataChange = (novaData: string) => {
     setDataYMD(novaData)
-    // Se for cliente e escolheu a data de hoje, garante que o horário sugerido seja >= agora + 2h
+    setErro('')
+    // Se for cliente e escolheu a data de hoje, garante que o horário sugerido seja >= agora + 2h dentro de 08:00–18:00
     if (ehCliente && novaData === extrairDataLocalYMD(new Date())) {
       const [ano, mes, dia] = novaData.split('-').map(Number)
       const [hI, mI] = horaInicio.split(':').map(Number)
       const slotIniMs = new Date(ano, mes - 1, dia, hI, mI, 0, 0).getTime()
       if (slotIniMs < Date.now() + 2 * 60 * 60 * 1000) {
-        const { horaIni, horaFim } = calcularProximoHorarioValidoCliente()
-        setHoraInicio(horaIni)
-        setHoraFim(horaFim)
+        const calc = calcularProximoHorarioValidoCliente()
+        if (calc.precisaProximoDia) {
+          const amanha = new Date()
+          amanha.setDate(amanha.getDate() + 1)
+          setDataYMD(extrairDataLocalYMD(proximoDiaUtil(amanha)))
+        }
+        setHoraInicio(calc.horaIni)
+        setHoraFim(calc.horaFim)
       }
     }
   }
@@ -211,8 +473,24 @@ export function AgendarEtapaModal({
       setErro('Selecione a data em que realizará este processo.')
       return
     }
+
+    // Regra Mantran: somente dias úteis (segunda a sexta, sem feriados)
+    const checkDia = verificarDiaNaoUtilYmd(dataYMD)
+    if (checkDia.bloqueado) {
+      setErro(`Não é permitido agendar em ${checkDia.motivoTexto}. Nosso horário de expediente é de segunda a sexta-feira, das 08h00 às 18h00.`)
+      return
+    }
+
     if (!horaInicio || !horaFim) {
       setErro('Informe o horário de início e término.')
+      return
+    }
+
+    // Regra Mantran: horário de expediente das 08h00 às 18h00
+    const minI = hmParaMinutos(horaInicio)
+    const minF = hmParaMinutos(horaFim)
+    if (minI < EXPEDIENTE_INICIO_MIN || minI >= EXPEDIENTE_FIM_MIN || minF <= EXPEDIENTE_INICIO_MIN || minF > EXPEDIENTE_FIM_MIN) {
+      setErro('Horário fora do expediente. Os agendamentos devem ocorrer de segunda a sexta-feira, entre 08h00 e 18h00.')
       return
     }
 
@@ -271,6 +549,8 @@ export function AgendarEtapaModal({
   }
 
   if (!isOpen || !etapa) return null
+
+  const bloqueioEnvio = salvando || horarioSelecionadoConflita || horarioMenosDeDuasHoras || validacaoDia.bloqueado || horarioForaExpediente
 
   return (
     <div
@@ -382,18 +662,21 @@ export function AgendarEtapaModal({
             </div>
           )}
 
-          {/* Aviso informativo de prazo de 2 horas para perfil Cliente */}
-          {ehCliente && (
-            <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-200 flex items-start gap-2.5">
-              <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-bold text-white block mb-0.5">Prazo Mínimo de Agendamento (Perfil Cliente)</span>
-                <span>
-                  Por política de atendimento, o planejamento de treinamentos deve ter no mínimo <strong>2 horas de antecedência</strong> em relação ao horário atual.
-                </span>
-              </div>
+          {/* Aviso de expediente + prazo mínimo de 2 horas */}
+          <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/30 text-xs text-blue-200 flex items-start gap-2.5">
+            <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold text-white block mb-0.5">
+                Horário de Atendimento: Segunda a Sexta, das 08h00 às 18h00
+              </span>
+              <span>
+                Agendamentos estão disponíveis apenas em dias úteis dentro do horário comercial.
+                {ehCliente && (
+                  <> O planejamento de treinamentos deve ter no mínimo <strong>2 horas de antecedência</strong> em relação ao horário atual.</>
+                )}
+              </span>
             </div>
-          )}
+          </div>
 
           {erro && (
             <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
@@ -402,19 +685,17 @@ export function AgendarEtapaModal({
             </div>
           )}
 
-          {/* Seleção de Data e Horário */}
+          {/* Seleção de Data (Calendário de Dias Úteis) e Horário (08:00 às 18:00) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">
                 Data <span className="text-red-400">*</span>
               </label>
-              <input
-                type="date"
+              <DiaUtilDatePicker
                 value={dataYMD}
-                min={ehCliente ? extrairDataLocalYMD(new Date()) : undefined}
-                onChange={e => handleDataChange(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono focus:outline-none focus:border-brand-500"
+                minYmd={ehCliente ? extrairDataLocalYMD(new Date()) : undefined}
+                onChange={handleDataChange}
+                hasError={validacaoDia.bloqueado}
               />
             </div>
 
@@ -424,14 +705,19 @@ export function AgendarEtapaModal({
               </label>
               <input
                 type="time"
+                min="08:00"
+                max="17:30"
                 value={horaInicio}
                 onChange={e => {
                   const novoIni = e.target.value
                   setHoraInicio(novoIni)
-                  setHoraFim(somarUmaHora(novoIni))
+                  setHoraFim(somarUmaHoraNoExpediente(novoIni))
                 }}
                 required
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono focus:outline-none focus:border-brand-500"
+                className={clsx(
+                  "w-full px-3 py-2 rounded-lg bg-slate-900 border text-slate-100 text-xs font-mono focus:outline-none",
+                  horarioForaExpediente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
+                )}
               />
             </div>
 
@@ -441,13 +727,36 @@ export function AgendarEtapaModal({
               </label>
               <input
                 type="time"
+                min="08:30"
+                max="18:00"
                 value={horaFim}
                 onChange={e => setHoraFim(e.target.value)}
                 required
-                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs font-mono focus:outline-none focus:border-brand-500"
+                className={clsx(
+                  "w-full px-3 py-2 rounded-lg bg-slate-900 border text-slate-100 text-xs font-mono focus:outline-none",
+                  horarioForaExpediente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
+                )}
               />
             </div>
           </div>
+
+          {validacaoDia.bloqueado && (
+            <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-200 text-xs font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <span>
+                Data indisponível ({validacaoDia.motivoTexto}). Escolha um dia útil de <strong>segunda a sexta-feira</strong>.
+              </span>
+            </div>
+          )}
+
+          {horarioForaExpediente && (
+            <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-200 text-xs font-semibold flex items-center gap-2">
+              <Clock className="w-4 h-4 text-red-400 shrink-0" />
+              <span>
+                Horário fora do expediente. Escolha um intervalo entre <strong>08:00 e 18:00</strong>.
+              </span>
+            </div>
+          )}
 
           {/* Grade visual de horários livres vs ocupados no dia */}
           <div className="space-y-2">
@@ -456,7 +765,11 @@ export function AgendarEtapaModal({
                 Sugestões de Horário ({dataYMD ? new Date(`${dataYMD}T12:00:00`).toLocaleDateString('pt-BR') : 'Selecione o dia'})
               </span>
               <span className="text-[11px] text-slate-500">
-                {ocupadosNoDia.length === 0 ? 'Todos os horários livres' : `${ocupadosNoDia.length} compromisso(s) na agenda do analista`}
+                {validacaoDia.bloqueado
+                  ? 'Dia fora do expediente'
+                  : ocupadosNoDia.length === 0
+                    ? 'Todos os horários livres'
+                    : `${ocupadosNoDia.length} compromisso(s) na agenda do analista`}
               </span>
             </div>
 
@@ -464,8 +777,8 @@ export function AgendarEtapaModal({
               {SLOTS_PADRAO.map(slot => {
                 const ocupado = verificarSlotOcupado(slot.ini, slot.fim)
                 const menosDe2h = verificarSlotMenosDe2h(slot.ini)
-                const desabilitado = ocupado || menosDe2h
-                const selecionado = horaInicio === slot.ini && horaFim === slot.fim
+                const desabilitado = validacaoDia.bloqueado || ocupado || menosDe2h
+                const selecionado = !validacaoDia.bloqueado && horaInicio === slot.ini && horaFim === slot.fim
                 return (
                   <button
                     key={slot.ini}
@@ -476,7 +789,9 @@ export function AgendarEtapaModal({
                       setHoraFim(slot.fim)
                     }}
                     title={
-                      ocupado
+                      validacaoDia.bloqueado
+                        ? validacaoDia.motivoTexto
+                        : ocupado
                         ? `Horário ocupado na agenda de ${analista.nome}`
                         : menosDe2h
                         ? 'Disponível apenas com no mínimo 2 horas de antecedência em relação ao horário atual'
@@ -484,7 +799,9 @@ export function AgendarEtapaModal({
                     }
                     className={clsx(
                       "px-2.5 py-2 rounded-lg border text-xs font-mono font-bold flex items-center justify-between gap-1.5 transition-all",
-                      ocupado
+                      validacaoDia.bloqueado
+                        ? "bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed opacity-50"
+                        : ocupado
                         ? "bg-red-950/30 border-red-500/30 text-red-400/60 cursor-not-allowed line-through"
                         : menosDe2h
                         ? "bg-slate-900/40 border-slate-800 text-slate-500 cursor-not-allowed opacity-60"
@@ -511,7 +828,7 @@ export function AgendarEtapaModal({
             </div>
 
             {/* Lista de períodos já ocupados no dia para orientação caso escolha horário manual */}
-            {ocupadosNoDia.length > 0 && (
+            {ocupadosNoDia.length > 0 && !validacaoDia.bloqueado && (
               <div className="p-2.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[11px] text-slate-400">
                 <span className="font-bold text-slate-300 block mb-1">
                   Horários já preenchidos no calendário de {analista.nome} neste dia:
@@ -535,7 +852,7 @@ export function AgendarEtapaModal({
               </div>
             )}
 
-            {horarioSelecionadoConflita && (
+            {horarioSelecionadoConflita && !validacaoDia.bloqueado && (
               <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-semibold flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
                 <span>
@@ -544,7 +861,7 @@ export function AgendarEtapaModal({
               </div>
             )}
 
-            {horarioMenosDeDuasHoras && (
+            {horarioMenosDeDuasHoras && !validacaoDia.bloqueado && !horarioForaExpediente && (
               <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-semibold flex items-center gap-2">
                 <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
@@ -586,7 +903,7 @@ export function AgendarEtapaModal({
             </button>
             <button
               type="submit"
-              disabled={salvando || horarioSelecionadoConflita || horarioMenosDeDuasHoras}
+              disabled={bloqueioEnvio}
               className={clsx(
                 "px-4 py-2 rounded-lg text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed",
                 isReplanejamento
@@ -603,4 +920,3 @@ export function AgendarEtapaModal({
     </div>
   )
 }
-
