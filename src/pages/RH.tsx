@@ -5383,6 +5383,8 @@ export function RH() {
               todosDayOff={todasDayOffEquipe}
               todasFaltas={todasFaltasEquipe}
               todasEscalas={todasEscalasEquipe}
+              todasEscalasFimAno={todasEscalasFimAno}
+              configEscalaFimAno={configEscalaFimAno}
               valorVrPadraoInicial={configEscalaFimAno?.valor_vr_diario_padrao || 30}
               onAtualizarDataAdmissao={async (usuarioId, dataAdmissao) => {
                 const updated = await api.updateUsuarioSistema(usuarioId, { data_admissao: dataAdmissao })

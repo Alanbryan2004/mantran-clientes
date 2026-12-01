@@ -26,6 +26,8 @@ import {
   type SolicitacaoDayOff,
   type FaltaAtestado,
   type EscalaHomeOffice,
+  type EscalaFimAno,
+  type ConfigEscalaFimAno,
   type RegistroPonto
 } from '../lib/api'
 import { getFeriadosNacionais } from '../lib/feriados'
@@ -36,6 +38,8 @@ interface ControleMensalVrViewProps {
   todosDayOff: SolicitacaoDayOff[]
   todasFaltas: FaltaAtestado[]
   todasEscalas: EscalaHomeOffice[]
+  todasEscalasFimAno?: EscalaFimAno[]
+  configEscalaFimAno?: ConfigEscalaFimAno
   valorVrPadraoInicial?: number
   onAtualizarDataAdmissao?: (usuarioId: string, dataAdmissao: string | null) => Promise<void>
 }
@@ -44,6 +48,8 @@ type StatusDia =
   | 'PRESENCIAL_PONTO'
   | 'PRESENCIAL_PREVISTO'
   | 'HOME_OFFICE'
+  | 'RECESSO_HO'
+  | 'RECESSO_FOLGA'
   | 'FERIAS'
   | 'DAY_OFF'
   | 'FALTA'
@@ -73,6 +79,9 @@ interface ResumoFuncionarioMes {
   diasTrabalhadosAuto: number
   diasPontoReal: number
   diasHomeOffice: number
+  diasRecessoHo: number
+  diasRecessoFolga: number
+  turmaFimAno?: 'natal' | 'ano_novo' | null
   diasFerias: number
   diasDayOff: number
   diasFaltas: number
@@ -133,6 +142,8 @@ export function ControleMensalVrView({
   todosDayOff,
   todasFaltas,
   todasEscalas,
+  todasEscalasFimAno = [],
+  configEscalaFimAno,
   valorVrPadraoInicial = 30,
   onAtualizarDataAdmissao
 }: ControleMensalVrViewProps) {
@@ -161,10 +172,27 @@ export function ControleMensalVrView({
     return true
   })
 
+  const [considerarEscalaFimAno, setConsiderarEscalaFimAno] = useState<boolean>(true)
+
   // Modo de contagem para CLT:
-  // 'ponto' = conta apenas os dias em que o colaborador realmente bateu ponto no mês
-  // 'previsao' = conta os dias úteis do mês descontando férias/faltas/day-off (útil para pagamento antecipado ou mês em curso)
-  const [modoCalculoClt, setModoCalculoClt] = useState<'ponto' | 'previsao'>('ponto')
+  // Mês atual/futuro inicia em 'previsao' (para já projetar o mês completo descontando Home Office, Férias e Fim de Ano);
+  // Mês passado fechado muda automaticamente para 'ponto' (realizado). O gestor pode alternar a qualquer hora.
+  const [modoCalculoClt, setModoCalculoClt] = useState<'ponto' | 'previsao'>('previsao')
+
+  // Escalas de fim de ano do ano selecionado (caso o usuário navegue para outro ano)
+  const [escalasFimAnoMes, setEscalasFimAnoMes] = useState<EscalaFimAno[]>(todasEscalasFimAno)
+
+  useEffect(() => {
+    setEscalasFimAnoMes(todasEscalasFimAno)
+  }, [todasEscalasFimAno])
+
+  useEffect(() => {
+    if (mes !== 12 && mes !== 1) return
+    const anoRef = mes === 1 ? ano - 1 : ano
+    api.getEscalaFimAno(anoRef)
+      .then(lista => { if (Array.isArray(lista)) setEscalasFimAnoMes(lista) })
+      .catch(() => {})
+  }, [ano, mes])
 
   // Pontos carregados do mês selecionado
   const [pontosMes, setPontosMes] = useState<RegistroPonto[]>([])
@@ -276,14 +304,21 @@ export function ControleMensalVrView({
     return map
   }, [pontosMes])
 
-  // Escala Home Office por usuário
-  const escalaPorUsuario = useMemo(() => {
-    const map = new Map<string, EscalaHomeOffice>()
-    for (const e of todasEscalas) {
-      if (e.usuario_id) map.set(e.usuario_id, e)
-    }
-    return map
-  }, [todasEscalas])
+  // Escala Home Office por usuário (com match por ID ou nome para 100% de precisão)
+  const encontrarEscalaHomeOffice = (u: UsuarioSistema): EscalaHomeOffice | undefined => {
+    const porId = todasEscalas.find(e => e.usuario_id && e.usuario_id.toLowerCase() === u.id.toLowerCase())
+    if (porId) return porId
+    const nomeLower = (u.nome || '').trim().toLowerCase()
+    if (!nomeLower) return undefined
+    return todasEscalas.find(e => (e.usuario_nome || '').trim().toLowerCase() === nomeLower)
+  }
+
+  // Configuração da Escala de Fim de Ano (Natal e Ano Novo) para o ano da competência
+  const cfgFimAnoAtiva = useMemo(() => {
+    const anoRef = mes === 1 ? ano - 1 : ano
+    if (configEscalaFimAno && configEscalaFimAno.ano === anoRef) return configEscalaFimAno
+    return api.getConfigEscalaFimAno(anoRef)
+  }, [ano, mes, configEscalaFimAno])
 
   // Calcula o resumo mensal completo para TODOS os funcionários (CLT e CNPJ)
   const resumosTodos = useMemo<ResumoFuncionarioMes[]>(() => {
@@ -294,11 +329,17 @@ export function ControleMensalVrView({
     return ativos.map(u => {
       const isCnpj = u.tipo_vinculo === 'CNPJ'
       const batePonto = u.registra_ponto !== undefined ? !!u.registra_ponto : !isCnpj
-      const escala = escalaPorUsuario.get(u.id)
+      const escala = encontrarEscalaHomeOffice(u)
       const modalidade = escala?.modalidade || '100% Presencial'
       const pontosUsuario = pontosPorUsuarioDia.get(u.id)
 
       const nomeLower = (u.nome || '').trim().toLowerCase()
+      const escalaFimAnoUser = escalasFimAnoMes.find(e =>
+        (e.usuario_id && e.usuario_id.toLowerCase() === u.id.toLowerCase()) ||
+        (nomeLower && (e.usuario_nome || '').trim().toLowerCase() === nomeLower)
+      )
+      const turmaFimAno = escalaFimAnoUser?.turma || null
+
       const feriasUser = todasFerias.filter(f =>
         f.status !== 'Reprovado' &&
         (f.usuario_id === u.id || (nomeLower && f.usuario_nome?.trim().toLowerCase() === nomeLower))
@@ -315,6 +356,8 @@ export function ControleMensalVrView({
       let diasPontoReal = 0
       let diasTrabalhadosAuto = 0
       let diasHomeOffice = 0
+      let diasRecessoHo = 0
+      let diasRecessoFolga = 0
       let diasFerias = 0
       let diasDayOff = 0
       let diasFaltas = 0
@@ -432,6 +475,93 @@ export function ControleMensalVrView({
           }
         }
 
+        // Checa Escala de Fim de Ano (Natal e Ano Novo — 100% Home Office ou Folga, SEM VR)
+        if (considerarEscalaFimAno && (mes === 12 || mes === 1) && cfgFimAnoAtiva) {
+          const naSemanaNatal = !!(cfgFimAnoAtiva.data_natal_inicio && cfgFimAnoAtiva.data_natal_fim && d.data >= cfgFimAnoAtiva.data_natal_inicio && d.data <= cfgFimAnoAtiva.data_natal_fim)
+          const naSemanaAnoNovo = !!(cfgFimAnoAtiva.data_ano_novo_inicio && cfgFimAnoAtiva.data_ano_novo_fim && d.data >= cfgFimAnoAtiva.data_ano_novo_inicio && d.data <= cfgFimAnoAtiva.data_ano_novo_fim)
+
+          if (naSemanaNatal || naSemanaAnoNovo) {
+            // Se turma='natal': trabalha em Home Office no Natal e folga no Ano Novo
+            // Se turma='ano_novo': folga no Natal e trabalha em Home Office no Ano Novo
+            const isSemanaTrabalhadaHo =
+              (turmaFimAno === 'natal' && naSemanaNatal) ||
+              (turmaFimAno === 'ano_novo' && naSemanaAnoNovo)
+            const isSemanaFolga =
+              (turmaFimAno === 'natal' && naSemanaAnoNovo) ||
+              (turmaFimAno === 'ano_novo' && naSemanaNatal)
+
+            if (isSemanaFolga) {
+              diasRecessoFolga++
+              return {
+                data: d.data,
+                dia: d.dia,
+                diaSemanaLabel: DIAS_SEMANA_CURTO[d.dow],
+                status: 'RECESSO_FOLGA',
+                recebeVr: false,
+                trabalhou: false,
+                label: naSemanaNatal ? 'Folga Recesso (Natal)' : 'Folga Recesso (Ano Novo)',
+                isHomeOfficeEscala: true
+              }
+            }
+
+            if (isSemanaTrabalhadaHo) {
+              if (tevePonto) diasPontoReal++
+              // No modo ponto real para CLT, só conta trabalhado se bateu ponto (ou sempre no modo previsão/CNPJ)
+              const contaTrab = !batePonto || modoCalculoClt === 'previsao' || tevePonto
+              if (contaTrab) {
+                diasTrabalhadosAuto++
+                diasHomeOffice++
+                diasRecessoHo++
+              }
+              return {
+                data: d.data,
+                dia: d.dia,
+                diaSemanaLabel: DIAS_SEMANA_CURTO[d.dow],
+                status: 'RECESSO_HO',
+                recebeVr: false, // Regra Mantran: recesso de fim de ano é 100% Home Office (sem VR)
+                trabalhou: contaTrab,
+                label: naSemanaNatal ? 'Recesso HO (Natal • Sem VR)' : 'Recesso HO (Ano Novo • Sem VR)',
+                horarioPonto,
+                isHomeOfficeEscala: true
+              }
+            }
+
+            // Colaborador ainda sem turma definida no Fim de Ano: aplica recesso sem VR (Natal = HO, Ano Novo = Folga por padrão)
+            if (naSemanaNatal) {
+              if (tevePonto) diasPontoReal++
+              const contaTrab = !batePonto || modoCalculoClt === 'previsao' || tevePonto
+              if (contaTrab) {
+                diasTrabalhadosAuto++
+                diasHomeOffice++
+                diasRecessoHo++
+              }
+              return {
+                data: d.data,
+                dia: d.dia,
+                diaSemanaLabel: DIAS_SEMANA_CURTO[d.dow],
+                status: 'RECESSO_HO',
+                recebeVr: false,
+                trabalhou: contaTrab,
+                label: 'Recesso Fim de Ano (HO • Sem VR)',
+                horarioPonto,
+                isHomeOfficeEscala: true
+              }
+            } else {
+              diasRecessoFolga++
+              return {
+                data: d.data,
+                dia: d.dia,
+                diaSemanaLabel: DIAS_SEMANA_CURTO[d.dow],
+                status: 'RECESSO_FOLGA',
+                recebeVr: false,
+                trabalhou: false,
+                label: 'Recesso Fim de Ano (Folga)',
+                isHomeOfficeEscala: true
+              }
+            }
+          }
+        }
+
         // Dia útil normal sem ausência:
         if (batePonto && modoCalculoClt === 'ponto') {
           if (!tevePonto) {
@@ -526,6 +656,9 @@ export function ControleMensalVrView({
         diasTrabalhadosAuto,
         diasPontoReal,
         diasHomeOffice,
+        diasRecessoHo,
+        diasRecessoFolga,
+        turmaFimAno,
         diasFerias,
         diasDayOff,
         diasFaltas,
@@ -540,7 +673,11 @@ export function ControleMensalVrView({
     })
   }, [
     usuarios,
-    escalaPorUsuario,
+    todasEscalas,
+    escalasFimAnoMes,
+    cfgFimAnoAtiva,
+    considerarEscalaFimAno,
+    mes,
     pontosPorUsuarioDia,
     todasFerias,
     todosDayOff,
@@ -605,6 +742,9 @@ export function ControleMensalVrView({
     if (novoMes > 12) { novoMes = 1; novoAno++ }
     setMes(novoMes)
     setAno(novoAno)
+    // Mês passado já fechado -> Ponto Real; mês atual ou futuro -> Previsão do Mês
+    const ehMesPassado = novoAno < hoje.getFullYear() || (novoAno === hoje.getFullYear() && novoMes < hoje.getMonth() + 1)
+    setModoCalculoClt(ehMesPassado ? 'ponto' : 'previsao')
   }
 
   const exportarExcel = () => {
@@ -618,6 +758,7 @@ export function ControleMensalVrView({
       'Dias Trabalhados': r.diasTrabalhadosAuto,
       'Dias c/ Ponto': r.batePonto ? r.diasPontoReal : 'Não bate ponto',
       'Home Office': r.diasHomeOffice,
+      'Recesso Fim de Ano (Folga)': r.diasRecessoFolga,
       'Férias': r.diasFerias,
       'Day Off': r.diasDayOff,
       'Faltas/Atestados': r.diasFaltas,
@@ -637,6 +778,7 @@ export function ControleMensalVrView({
       'Dias Trabalhados': totais.totalDiasTrab,
       'Dias c/ Ponto': '',
       'Home Office': resumosFiltrados.reduce((s, r) => s + r.diasHomeOffice, 0),
+      'Recesso Fim de Ano (Folga)': resumosFiltrados.reduce((s, r) => s + r.diasRecessoFolga, 0),
       'Férias': resumosFiltrados.reduce((s, r) => s + r.diasFerias, 0),
       'Day Off': resumosFiltrados.reduce((s, r) => s + r.diasDayOff, 0),
       'Faltas/Atestados': resumosFiltrados.reduce((s, r) => s + r.diasFaltas, 0),
@@ -854,22 +996,38 @@ export function ControleMensalVrView({
           </div>
         </div>
 
-        {/* Toggle Regra Mantran Home Office */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-[11px] text-slate-400">
-          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={descontarHomeOffice}
-              onChange={e => setDescontarHomeOffice(e.target.checked)}
-              className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
-            />
-            <span>
-              <strong className="text-slate-200">Regra Mantran:</strong> descontar dias de Home Office do VR (somente dias presenciais recebem VR)
-            </span>
-          </label>
+        {/* Toggles de Regras (Home Office + Escala Fim de Ano) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 text-[11px] text-slate-400 flex-wrap">
+          <div className="flex items-center gap-4 flex-wrap">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={descontarHomeOffice}
+                onChange={e => setDescontarHomeOffice(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+              />
+              <span>
+                <strong className="text-slate-200">Regra Mantran:</strong> descontar Home Office do VR
+              </span>
+            </label>
+
+            {(mes === 12 || mes === 1) && (
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={considerarEscalaFimAno}
+                  onChange={e => setConsiderarEscalaFimAno(e.target.checked)}
+                  className="w-4 h-4 accent-rose-500 rounded cursor-pointer"
+                />
+                <span className="text-rose-200">
+                  <strong>🎄 Escala Fim de Ano:</strong> descontar Natal/Ano Novo (HO + Folga sem VR)
+                </span>
+              </label>
+            )}
+          </div>
           <span className="text-[11px] text-amber-300/90 flex items-center gap-1.5">
             <Briefcase className="w-3.5 h-3.5" />
-            CNPJ não bate ponto: calculado por dias úteis menos férias, faltas, day-off{descontarHomeOffice ? ' e home office' : ''}.
+            CNPJ não bate ponto: calculado por dias úteis menos ausências{descontarHomeOffice ? ', home office' : ''}{(mes === 12 || mes === 1) && considerarEscalaFimAno ? ' e recesso' : ''}.
           </span>
         </div>
       </div>
@@ -965,7 +1123,7 @@ export function ControleMensalVrView({
                 </tr>
               ) : (
                 resumosFiltrados.map(r => {
-                  const totalAusencias = r.diasFerias + r.diasDayOff + r.diasFaltas
+                  const totalAusencias = r.diasFerias + r.diasDayOff + r.diasFaltas + r.diasRecessoFolga
                   const isSelected = funcionarioDetalhe?.usuario.id === r.usuario.id
                   return (
                     <tr
@@ -992,6 +1150,23 @@ export function ControleMensalVrView({
                               {r.usuario.data_admissao && (
                                 <span className="text-[9px] px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-mono font-bold">
                                   Início: {formatDateBr(r.usuario.data_admissao)}
+                                </span>
+                              )}
+                              {considerarEscalaFimAno && (mes === 12 || mes === 1) && r.turmaFimAno && (
+                                <span
+                                  className={clsx(
+                                    'text-[9px] px-1.5 py-0.2 rounded border font-bold',
+                                    r.turmaFimAno === 'natal'
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                      : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                                  )}
+                                  title={
+                                    r.turmaFimAno === 'natal'
+                                      ? 'Trabalha em Home Office no Natal e folga no Ano Novo'
+                                      : 'Folga no Natal e trabalha em Home Office no Ano Novo'
+                                  }
+                                >
+                                  {r.turmaFimAno === 'natal' ? '🎄 HO Natal / Folga Ano Novo' : '🎆 Folga Natal / HO Ano Novo'}
                                 </span>
                               )}
                             </p>
@@ -1030,9 +1205,25 @@ export function ControleMensalVrView({
 
                       <td className="py-3 px-3 text-center">
                         {r.diasHomeOffice > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono font-bold text-[11px]">
-                            <Home className="w-3 h-3" /> {r.diasHomeOffice}d
-                          </span>
+                          <div className="flex flex-col items-center">
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono font-bold text-[11px]"
+                              title={
+                                r.diasRecessoHo > 0
+                                  ? `Home Office semanal: ${r.diasHomeOffice - r.diasRecessoHo}d | Recesso Fim de Ano (HO): ${r.diasRecessoHo}d`
+                                  : `Home Office semanal: ${r.diasHomeOffice}d`
+                              }
+                            >
+                              <Home className="w-3 h-3" /> {r.diasHomeOffice}d
+                            </span>
+                            {r.diasRecessoHo > 0 && (
+                              <span className="text-[9px] text-slate-400 mt-0.5 whitespace-nowrap">
+                                {r.diasHomeOffice - r.diasRecessoHo > 0
+                                  ? `${r.diasHomeOffice - r.diasRecessoHo} sem. + ${r.diasRecessoHo} 🎄`
+                                  : `${r.diasRecessoHo} recesso 🎄`}
+                              </span>
+                            )}
+                          </div>
                         ) : (
                           <span className="text-slate-600">—</span>
                         )}
@@ -1041,6 +1232,11 @@ export function ControleMensalVrView({
                       <td className="py-3 px-3 text-center">
                         {totalAusencias > 0 ? (
                           <div className="flex items-center justify-center gap-1 flex-wrap">
+                            {r.diasRecessoFolga > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-bold" title="Folga Escala Fim de Ano (Natal/Ano Novo)">
+                                🎄 {r.diasRecessoFolga}
+                              </span>
+                            )}
                             {r.diasFerias > 0 && (
                               <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-bold" title="Dias de Férias">
                                 🌴 {r.diasFerias}
@@ -1113,7 +1309,7 @@ export function ControleMensalVrView({
                     {resumosFiltrados.reduce((s, r) => s + r.diasHomeOffice, 0)}d
                   </td>
                   <td className="py-3.5 px-3 text-center font-mono text-slate-400">
-                    {resumosFiltrados.reduce((s, r) => s + r.diasFerias + r.diasDayOff + r.diasFaltas, 0)}d
+                    {resumosFiltrados.reduce((s, r) => s + r.diasFerias + r.diasDayOff + r.diasFaltas + r.diasRecessoFolga, 0)}d
                   </td>
                   <td className="py-3.5 px-3 text-center font-mono text-teal-300 text-sm font-black">
                     {totais.totalDiasVr} d
@@ -1180,7 +1376,8 @@ export function ControleMensalVrView({
           {/* Legenda rápida */}
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-emerald-500/40 border border-emerald-400" /> Presencial (Com VR)</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-cyan-500/30 border border-cyan-400" /> Home Office</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-cyan-500/30 border border-cyan-400" /> Home Office / Recesso HO</span>
+            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-pink-500/30 border border-pink-400" /> Folga Recesso Fim de Ano</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-amber-500/30 border border-amber-400" /> Férias</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-purple-500/30 border border-purple-400" /> Day Off</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded bg-rose-500/30 border border-rose-400" /> Falta/Atestado</span>
@@ -1193,17 +1390,19 @@ export function ControleMensalVrView({
               const cardCls =
                 d.status === 'PRESENCIAL_PONTO' || d.status === 'PRESENCIAL_PREVISTO'
                   ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
-                  : d.status === 'HOME_OFFICE'
+                  : d.status === 'HOME_OFFICE' || d.status === 'RECESSO_HO'
                     ? 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
-                    : d.status === 'FERIAS'
-                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-                      : d.status === 'DAY_OFF'
-                        ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
-                        : d.status === 'FALTA'
-                          ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
-                          : d.status === 'FERIADO'
-                            ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-500'
+                    : d.status === 'RECESSO_FOLGA'
+                      ? 'bg-pink-500/15 border-pink-500/40 text-pink-200'
+                      : d.status === 'FERIAS'
+                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                        : d.status === 'DAY_OFF'
+                          ? 'bg-purple-500/15 border-purple-500/40 text-purple-200'
+                          : d.status === 'FALTA'
+                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
+                            : d.status === 'FERIADO'
+                              ? 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+                              : 'bg-slate-900/60 border-slate-800 text-slate-500'
 
               return (
                 <div key={d.data} className={clsx('p-2.5 rounded-xl border text-[11px] space-y-1', cardCls)}>
