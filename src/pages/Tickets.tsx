@@ -827,13 +827,16 @@ function TicketsAgente() {
           fetchTickets()
         }}
         onProximo={() => {
+          // Remove imediatamente o chamado recém-encerrado da lista de abertos em memória
+          // para nunca voltar nele mesmo ao encerrar vários chamados seguidos rapidamente.
+          setTickets(prev => prev.map(t => t.id === selecionadoId ? { ...t, status: 'Fechado' } : t))
           // Abre o próximo chamado em aberto na sequência da lista; se não houver, volta à lista
-          const abertos = ticketsOrdenados.filter(t => t.status !== 'Resolvido' && t.status !== 'Fechado')
+          const abertos = ticketsOrdenados.filter(t => t.id !== selecionadoId && t.status !== 'Resolvido' && t.status !== 'Fechado')
           const idxAtual = ticketsOrdenados.findIndex(t => t.id === selecionadoId)
           // Procura o próximo (depois do atual) que esteja em aberto
-          let proximo = ticketsOrdenados.slice(idxAtual + 1).find(t => t.status !== 'Resolvido' && t.status !== 'Fechado')
+          let proximo = ticketsOrdenados.slice(idxAtual + 1).find(t => t.id !== selecionadoId && t.status !== 'Resolvido' && t.status !== 'Fechado')
           // Se não houver depois, pega o primeiro em aberto diferente do atual
-          if (!proximo) proximo = abertos.find(t => t.id !== selecionadoId)
+          if (!proximo) proximo = abertos[0]
           if (proximo) {
             setSelecionadoId(proximo.id)
             navigate(`/tickets/${proximo.numero}`)
@@ -841,9 +844,9 @@ function TicketsAgente() {
             setSelecionadoId(null)
             navigate('/tickets')
           }
-          fetchTickets()
+          fetchTickets(true)
         }}
-        onChange={fetchTickets}
+        onChange={() => fetchTickets(true)}
       />
     )
   }
@@ -6764,7 +6767,9 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
     if (semConteudo && !novoStatus) { alert('Escreva uma mensagem ou anexe um arquivo.'); return }
     if (semConteudo && novoStatus) {
       // Só muda o status, sem criar mensagem vazia. Reaproveita a lógica de e-mail de fechamento.
-      await atualizarPropriedade({ status: novoStatus })
+      const extra = novoStatus === 'Fechado' ? { fechado_at: new Date().toISOString() }
+        : novoStatus === 'Resolvido' ? { resolvido_at: new Date().toISOString() } : {}
+      await atualizarPropriedade({ status: novoStatus, ...extra })
       // Resolvido/Fechado: pula para o próximo chamado em aberto
       if (novoStatus === 'Resolvido' || novoStatus === 'Fechado') (onProximo || onVoltar)()
       return
@@ -6931,17 +6936,20 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
     }
   }
 
-  const atualizarPropriedade = async (updates: Partial<Ticket>, opts?: { suprimirEmailFechamento?: boolean }) => {
+  const atualizarPropriedade = async (
+    updates: Partial<Ticket>,
+    opts?: { suprimirEmailFechamento?: boolean; avancarSeEncerrado?: boolean }
+  ) => {
     const anterior = ticket
     const usuarioNome = user?.nome || user?.login || 'Usuário'
     const usuarioId = user?.id || null
     // Encerramento = marcar como Resolvido ou Fechado (ambos contam no dashboard).
     const encerrados = ['Resolvido', 'Fechado']
     const vaiFechar = !!updates.status && encerrados.includes(updates.status)
-      && anterior && !encerrados.includes(anterior.status)
+      && (!anterior || anterior.status !== updates.status)
 
     // Regra: ao ENCERRAR o chamado (Resolvido/Fechado), o Agente Responsável
-    // passa a ser quem encerrou, e registramos quem encerrou (fechado_por_*).
+    // passa a ser quem encerrou (independente de com quem estava antes), e registramos fechado_por_*.
     const updatesFinais: Partial<Ticket> = { ...updates }
     if (vaiFechar) {
       updatesFinais.agente_id = usuarioId
@@ -7019,6 +7027,11 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
             texto: `Prezado(a) ${nomeCliente}, seu ticket - ${anterior.titulo || ''} - foi fechado. Se acha que não deveria ter sido fechado ou não foi resolvido, responda este e-mail. Time de Suporte - Mantran. Chamado #${anterior.numero}.`
           }).catch(() => {})
         }
+      }
+
+      // Quando alterado pelo dropdown Status para Resolvido/Fechado, avança para o próximo chamado em aberto
+      if (opts?.avancarSeEncerrado && vaiFechar) {
+        (onProximo || onVoltar)()
       }
     } catch (err: any) {
       // Reverte estado visual se houver falha na gravação
@@ -7726,7 +7739,13 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
                 <label className={labelLight}>Status</label>
                 <select
                   value={ticket.status}
-                  onChange={e => atualizarPropriedade({ status: e.target.value, ...(e.target.value === 'Fechado' ? { fechado_at: new Date().toISOString() } : e.target.value === 'Resolvido' ? { resolvido_at: new Date().toISOString() } : {}) })}
+                  onChange={e => atualizarPropriedade(
+                    {
+                      status: e.target.value,
+                      ...(e.target.value === 'Fechado' ? { fechado_at: new Date().toISOString() } : e.target.value === 'Resolvido' ? { resolvido_at: new Date().toISOString() } : {})
+                    },
+                    { avancarSeEncerrado: true }
+                  )}
                   className={inputLight}
                 >
                   {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
