@@ -6169,9 +6169,9 @@ export const api = {
     } else {
       // Fallback automático para Supabase
       const [catRes, procRes, passoRes] = await Promise.all([
-        supabase.from('faq_categorias').select('*').eq('ativo', true).order('ordem', { ascending: true }).order('nome', { ascending: true }),
-        supabase.from('faq_procedimentos').select('*').eq('ativo', true).order('ordem', { ascending: true }).order('titulo', { ascending: true }),
-        supabase.from('faq_passos').select('*').order('numero', { ascending: true })
+        supabase.from('faq_categorias').select('*').eq('ativo', true).order('ordem', { ascending: true }),
+        supabase.from('faq_procedimentos').select('*').eq('ativo', true).order('ordem', { ascending: true }),
+        supabase.from('faq_passos').select('*').order('ordem', { ascending: true })
       ])
       if (catRes.error) throw catRes.error
       if (procRes.error) throw procRes.error
@@ -6359,8 +6359,8 @@ export const api = {
     if (passos.length > 0) {
       const rows = passos.map((p, idx) => ({
         procedimento_id: procedimentoId,
-        numero: idx + 1,
-        texto: p.texto || '',
+        ordem: idx + 1,
+        texto: p.texto || null,
         imagem_url: p.imagem_url || null
       }))
       const { error: insErr } = await supabase.from('faq_passos').insert(rows)
