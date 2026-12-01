@@ -237,13 +237,13 @@ export async function registrarVisualizacaoFaq(
       origem: origem || 'web'
     }
 
-    // Registra a visualização 100% no SQL Server (sem gravar no Supabase)
+    // Registra a visualização no SQL Server; se inacessível, faz fallback automático para Supabase
     const body = JSON.stringify({ action: 'registrarVisualizacao', payload })
     const headers = { 'Content-Type': 'application/json' }
-    let gravouLocal = false
+    let gravouSql = false
     try {
       const ctrl = new AbortController()
-      const tid = setTimeout(() => ctrl.abort(), 2000)
+      const tid = setTimeout(() => ctrl.abort(), 1800)
       const res = await fetch('http://127.0.0.1:3333/api/faq-sql?action=registrarVisualizacao', {
         method: 'POST',
         headers,
@@ -251,14 +251,24 @@ export async function registrarVisualizacaoFaq(
         signal: ctrl.signal
       })
       clearTimeout(tid)
-      if (res.ok) gravouLocal = true
+      if (res.ok) gravouSql = true
     } catch {}
-    if (!gravouLocal) {
-      await fetch('/api/faq-sql?action=registrarVisualizacao', {
-        method: 'POST',
-        headers,
-        body
-      }).catch(() => {})
+    if (!gravouSql) {
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 3000)
+        const res = await fetch('/api/faq-sql?action=registrarVisualizacao', {
+          method: 'POST',
+          headers,
+          body,
+          signal: ctrl.signal
+        })
+        clearTimeout(tid)
+        if (res.ok) gravouSql = true
+      } catch {}
+    }
+    if (!gravouSql) {
+      await supabase.from('faq_visualizacoes').insert(payload)
     }
   } catch {
     // Tolerante

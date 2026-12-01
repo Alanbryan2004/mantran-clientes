@@ -13,8 +13,8 @@ const SQL_CONFIG: sql.config = {
   options: {
     encrypt: true,
     trustServerCertificate: true,
-    connectTimeout: 15000,
-    requestTimeout: 25000
+    connectTimeout: 2500,
+    requestTimeout: 10000
   }
 }
 
@@ -310,3 +310,4 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
   }
 }
+

@@ -258,11 +258,14 @@ export function FAQ() {
   const [modalProc, setModalProc] = useState<FaqProcedimento | { novo: true; categoria_id: string; dadosImportados?: any } | null>(null)
   const [modalImportar, setModalImportar] = useState(false)
 
+  const [fonteFaq, setFonteFaq] = useState<'SQL_SERVER' | 'SUPABASE'>('SQL_SERVER')
+
   async function carregar() {
     setLoading(true)
     setErro('')
     try {
       const data = await api.getFaqCompleto()
+      setFonteFaq(api.getFaqUltimaFonte())
       setCategorias(data)
     } catch (e: any) {
       setErro(e?.message || 'Erro ao carregar o FAQ.')
@@ -458,9 +461,20 @@ export function FAQ() {
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2 flex-wrap">
               <span>FAQ — Como fazer no Mantran</span>
-              <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-2xs">
-                <Database className="w-3 h-3 text-emerald-600" />
-                100% SQL Server
+              <span
+                className={`text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1 shadow-2xs ${
+                  fonteFaq === 'SQL_SERVER'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-sky-50 text-sky-700 border-sky-200'
+                }`}
+                title={
+                  fonteFaq === 'SQL_SERVER'
+                    ? 'Conectado diretamente ao SQL Server (dbSuporte)'
+                    : 'SQL Server indisponível — operando automaticamente via Supabase'
+                }
+              >
+                <Database className={`w-3 h-3 ${fonteFaq === 'SQL_SERVER' ? 'text-emerald-600' : 'text-sky-600'}`} />
+                {fonteFaq === 'SQL_SERVER' ? 'SQL Server' : 'Supabase (Fallback)'}
               </span>
             </h1>
             <p className="text-[11px] sm:text-xs text-slate-500">Procedimentos passo a passo. Busque ou escolha um item ao lado.</p>

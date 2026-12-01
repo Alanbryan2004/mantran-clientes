@@ -4133,10 +4133,16 @@ export const api = {
     }
   },
 
-  // Cache curto para evitar ficar esperando timeout repetido quando o daemon local 3333 não está rodando
+  // Cache curto para evitar ficar esperando timeout repetido quando o SQL Server local (3333) ou remoto está inacessível
   _localSqlOfflineUntil: 0 as number,
+  _remoteSqlOfflineUntil: 0 as number,
+  _faqUltimaFonte: 'SQL_SERVER' as 'SQL_SERVER' | 'SUPABASE',
 
-  // Helper para consulta direta ao SQL Server (dbSuporte) para Tickets
+  getFaqUltimaFonte(): 'SQL_SERVER' | 'SUPABASE' {
+    return this._faqUltimaFonte
+  },
+
+  // Helper para consulta direta ao SQL Server (dbSuporte) para Tickets — cai automaticamente para Supabase se inacessível
   async _fetchTicketsSql(action: string, options?: { id?: string; method?: string; body?: any }): Promise<any> {
     const method = options?.method || 'GET'
     const idQuery = options?.id ? `&id=${encodeURIComponent(options.id)}` : ''
@@ -4148,7 +4154,7 @@ export const api = {
     if (agora > this._localSqlOfflineUntil) {
       try {
         const ctrl = new AbortController()
-        const tid = setTimeout(() => ctrl.abort(), 2000)
+        const tid = setTimeout(() => ctrl.abort(), 1800)
         const res = await fetch(`http://127.0.0.1:3333/api/tickets-sql?action=${action}${idQuery}`, {
           method,
           headers,
@@ -4161,27 +4167,32 @@ export const api = {
           if (data.ok) return data
         }
       } catch (_) {
-        // Evita desperdiçar 2s em cada clique se o usuário não tiver o serviço local 3333
+        // Evita desperdiçar 1.8s em cada clique se o usuário não tiver o serviço local 3333
         this._localSqlOfflineUntil = Date.now() + 60_000
       }
     }
 
-    // 2. Se local não respondeu, tentar rota da API (/api/tickets-sql) com timeout curto (4s)
-    try {
-      const ctrl = new AbortController()
-      const tid = setTimeout(() => ctrl.abort(), 4000)
-      const res = await fetch(`/api/tickets-sql?action=${action}${idQuery}`, {
-        method,
-        headers,
-        body: payload,
-        signal: ctrl.signal
-      })
-      clearTimeout(tid)
-      if (res.ok) {
-        const data = await res.json()
-        if (data.ok) return data
+    // 2. Se local não respondeu, tentar rota da API (/api/tickets-sql) com timeout curto (3.5s) e circuit-breaker
+    if (agora > this._remoteSqlOfflineUntil) {
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 3500)
+        const res = await fetch(`/api/tickets-sql?action=${action}${idQuery}`, {
+          method,
+          headers,
+          body: payload,
+          signal: ctrl.signal
+        })
+        clearTimeout(tid)
+        if (res.ok) {
+          const data = await res.json()
+          if (data.ok) return data
+        }
+        this._remoteSqlOfflineUntil = Date.now() + 60_000
+      } catch (_) {
+        this._remoteSqlOfflineUntil = Date.now() + 60_000
       }
-    } catch (_) {}
+    }
 
     return null
   },
@@ -6085,57 +6096,91 @@ export const api = {
     }
   },
 
-  // ===================== FAQ / Wiki de Procedimentos (100% SQL Server) =====================
-  // Banco de dados do FAQ desvinculado do Supabase — usa exclusivamente SQL Server (dbSuporte).
+  // ===================== FAQ / Wiki de Procedimentos (SQL Server + Fallback Supabase) =====================
+  // Prioriza SQL Server (dbSuporte). Se o SQL Server estiver inacessível (ex: fora da rede/VPN),
+  // migra automaticamente para o Supabase para garantir disponibilidade 100%.
   // Storage de imagens/arquivos permanece em uploadFaqImagem / uploadFaqArquivo.
-  async _fetchFaqSql(action: string, options?: { method?: string; body?: any }): Promise<any> {
+  async _fetchFaqSql(action: string, options?: { method?: string; body?: any }): Promise<any | null> {
     const method = options?.method || 'GET'
     const payload = options?.body ? JSON.stringify(options.body) : undefined
     const headers = { 'Content-Type': 'application/json' }
-    let ultimoErro = ''
+    const agora = Date.now()
 
     // 1. Tentar serviço direto SQL Server local (porta 3333 — rede interna / VPN)
-    try {
-      const ctrl = new AbortController()
-      const tid = setTimeout(() => ctrl.abort(), 3500)
-      const res = await fetch(`http://127.0.0.1:3333/api/faq-sql?action=${encodeURIComponent(action)}`, {
-        method,
-        headers,
-        body: payload,
-        signal: ctrl.signal
-      })
-      clearTimeout(tid)
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.ok) return data
-      if (data?.erro) ultimoErro = data.erro
-    } catch (_) {}
-
-    // 2. Rota da API (/api/faq-sql -> SQL Server dbSuporte)
-    try {
-      const res = await fetch(`/api/faq-sql?action=${encodeURIComponent(action)}`, {
-        method,
-        headers,
-        body: payload
-      })
-      const data = await res.json().catch(() => null)
-      if (res.ok && data?.ok) return data
-      if (data?.erro) ultimoErro = data.erro
-    } catch (err: any) {
-      ultimoErro = err?.message || ultimoErro
+    if (agora > this._localSqlOfflineUntil) {
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 1800)
+        const res = await fetch(`http://127.0.0.1:3333/api/faq-sql?action=${encodeURIComponent(action)}`, {
+          method,
+          headers,
+          body: payload,
+          signal: ctrl.signal
+        })
+        clearTimeout(tid)
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok) {
+          this._faqUltimaFonte = 'SQL_SERVER'
+          return data
+        }
+      } catch (_) {
+        this._localSqlOfflineUntil = Date.now() + 60_000
+      }
     }
 
-    throw new Error(
-      ultimoErro || 'Não foi possível conectar ao SQL Server (dbSuporte) para carregar o FAQ.'
-    )
+    // 2. Rota da API (/api/faq-sql -> SQL Server dbSuporte) com timeout curto (3.5s) e circuit-breaker
+    if (agora > this._remoteSqlOfflineUntil) {
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 3500)
+        const res = await fetch(`/api/faq-sql?action=${encodeURIComponent(action)}`, {
+          method,
+          headers,
+          body: payload,
+          signal: ctrl.signal
+        })
+        clearTimeout(tid)
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok) {
+          this._faqUltimaFonte = 'SQL_SERVER'
+          return data
+        }
+        this._remoteSqlOfflineUntil = Date.now() + 60_000
+      } catch (_) {
+        this._remoteSqlOfflineUntil = Date.now() + 60_000
+      }
+    }
+
+    return null
   },
 
   // Carrega o FAQ inteiro: categorias (ordenadas) com seus procedimentos,
-  // e cada procedimento com seus passos ordenados — 100% SQL Server.
+  // e cada procedimento com seus passos ordenados — tenta SQL Server, cai para Supabase se indisponível.
   async getFaqCompleto(): Promise<FaqCategoria[]> {
-    const res = await this._fetchFaqSql('getCompleto')
-    const categorias = res.categorias || []
-    const procedimentos = res.procedimentos || []
-    const passos = res.passos || []
+    const sqlRes = await this._fetchFaqSql('getCompleto')
+    let categorias: any[] = []
+    let procedimentos: any[] = []
+    let passos: any[] = []
+
+    if (sqlRes) {
+      categorias = sqlRes.categorias || []
+      procedimentos = sqlRes.procedimentos || []
+      passos = sqlRes.passos || []
+    } else {
+      // Fallback automático para Supabase
+      const [catRes, procRes, passoRes] = await Promise.all([
+        supabase.from('faq_categorias').select('*').eq('ativo', true).order('ordem', { ascending: true }).order('nome', { ascending: true }),
+        supabase.from('faq_procedimentos').select('*').eq('ativo', true).order('ordem', { ascending: true }).order('titulo', { ascending: true }),
+        supabase.from('faq_passos').select('*').order('numero', { ascending: true })
+      ])
+      if (catRes.error) throw catRes.error
+      if (procRes.error) throw procRes.error
+      if (passoRes.error) throw passoRes.error
+      this._faqUltimaFonte = 'SUPABASE'
+      categorias = catRes.data || []
+      procedimentos = procRes.data || []
+      passos = passoRes.data || []
+    }
 
     const passosPorProc = new Map<string, FaqPasso[]>()
     passos.forEach((p: any) => {
@@ -6158,30 +6203,59 @@ export const api = {
     }))
   },
 
-  // --- Categorias (SQL Server) ---
+  // --- Categorias (SQL Server + Fallback Supabase) ---
   async createFaqCategoria(payload: { nome: string; modulo?: string | null; ordem?: number }): Promise<FaqCategoria> {
     const res = await this._fetchFaqSql('createCategoria', {
       method: 'POST',
       body: { action: 'createCategoria', payload }
     })
-    return res.categoria
+    if (res?.categoria) return res.categoria
+
+    const { data, error } = await supabase
+      .from('faq_categorias')
+      .insert({
+        nome: payload.nome.trim(),
+        modulo: payload.modulo?.trim() || null,
+        ordem: payload.ordem ?? 0,
+        ativo: true
+      })
+      .select('*')
+      .single()
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
+    return data
   },
 
   async updateFaqCategoria(id: string, payload: { nome?: string; modulo?: string | null; ordem?: number; ativo?: boolean }): Promise<void> {
-    await this._fetchFaqSql('updateCategoria', {
+    const res = await this._fetchFaqSql('updateCategoria', {
       method: 'POST',
       body: { action: 'updateCategoria', id, payload }
     })
+    if (res) return
+
+    const patch: any = { updated_at: new Date().toISOString() }
+    if (payload.nome !== undefined) patch.nome = payload.nome.trim()
+    if (payload.modulo !== undefined) patch.modulo = payload.modulo?.trim() || null
+    if (payload.ordem !== undefined) patch.ordem = payload.ordem
+    if (payload.ativo !== undefined) patch.ativo = payload.ativo
+    const { error } = await supabase.from('faq_categorias').update(patch).eq('id', id)
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
   },
 
   async deleteFaqCategoria(id: string): Promise<void> {
-    await this._fetchFaqSql('deleteCategoria', {
+    const res = await this._fetchFaqSql('deleteCategoria', {
       method: 'POST',
       body: { action: 'deleteCategoria', id }
     })
+    if (res) return
+
+    const { error } = await supabase.from('faq_categorias').delete().eq('id', id)
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
   },
 
-  // --- Procedimentos (SQL Server) ---
+  // --- Procedimentos (SQL Server + Fallback Supabase) ---
   async createFaqProcedimento(payload: {
     categoria_id: string
     titulo: string
@@ -6192,17 +6266,38 @@ export const api = {
     criado_por_id?: string | null
     criado_por_nome?: string | null
   }): Promise<FaqProcedimento> {
+    const botoesLimpos = limparFaqBotoes(payload.botoes)
     const res = await this._fetchFaqSql('createProcedimento', {
       method: 'POST',
       body: {
         action: 'createProcedimento',
         payload: {
           ...payload,
-          botoes: limparFaqBotoes(payload.botoes)
+          botoes: botoesLimpos
         }
       }
     })
-    const data = res.procedimento
+    if (res?.procedimento) {
+      return { ...res.procedimento, botoes: parseFaqBotoes(res.procedimento.botoes) }
+    }
+
+    const { data, error } = await supabase
+      .from('faq_procedimentos')
+      .insert({
+        categoria_id: payload.categoria_id,
+        titulo: payload.titulo.trim(),
+        descricao: payload.descricao?.trim() || null,
+        caminho_menu: payload.caminho_menu?.trim() || null,
+        ordem: payload.ordem ?? 0,
+        botoes: botoesLimpos,
+        criado_por_id: payload.criado_por_id || null,
+        criado_por_nome: payload.criado_por_nome || null,
+        ativo: true
+      })
+      .select('*')
+      .single()
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
     return { ...data, botoes: parseFaqBotoes(data.botoes) }
   },
 
@@ -6219,26 +6314,59 @@ export const api = {
     if (payload.botoes !== undefined) {
       bodyPayload.botoes = limparFaqBotoes(payload.botoes)
     }
-    await this._fetchFaqSql('updateProcedimento', {
+    const res = await this._fetchFaqSql('updateProcedimento', {
       method: 'POST',
       body: { action: 'updateProcedimento', id, payload: bodyPayload }
     })
+    if (res) return
+
+    const patch: any = { updated_at: new Date().toISOString() }
+    if (payload.categoria_id !== undefined) patch.categoria_id = payload.categoria_id
+    if (payload.titulo !== undefined) patch.titulo = payload.titulo.trim()
+    if (payload.descricao !== undefined) patch.descricao = payload.descricao?.trim() || null
+    if (payload.caminho_menu !== undefined) patch.caminho_menu = payload.caminho_menu?.trim() || null
+    if (payload.ordem !== undefined) patch.ordem = payload.ordem
+    if (payload.ativo !== undefined) patch.ativo = payload.ativo
+    if (payload.botoes !== undefined) patch.botoes = bodyPayload.botoes
+    const { error } = await supabase.from('faq_procedimentos').update(patch).eq('id', id)
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
   },
 
   async deleteFaqProcedimento(id: string): Promise<void> {
-    await this._fetchFaqSql('deleteProcedimento', {
+    const res = await this._fetchFaqSql('deleteProcedimento', {
       method: 'POST',
       body: { action: 'deleteProcedimento', id }
     })
+    if (res) return
+
+    const { error } = await supabase.from('faq_procedimentos').delete().eq('id', id)
+    if (error) throw error
+    this._faqUltimaFonte = 'SUPABASE'
   },
 
-  // --- Passos (SQL Server) ---
-  // Substitui todos os passos de um procedimento pela lista informada (em transação no SQL Server).
+  // --- Passos (SQL Server + Fallback Supabase) ---
+  // Substitui todos os passos de um procedimento pela lista informada.
   async salvarFaqPassos(procedimentoId: string, passos: { texto: string; imagem_url: string | null }[]): Promise<void> {
-    await this._fetchFaqSql('salvarPassos', {
+    const res = await this._fetchFaqSql('salvarPassos', {
       method: 'POST',
       body: { action: 'salvarPassos', procedimentoId, passos }
     })
+    if (res) return
+
+    const { error: delErr } = await supabase.from('faq_passos').delete().eq('procedimento_id', procedimentoId)
+    if (delErr) throw delErr
+    if (passos.length > 0) {
+      const rows = passos.map((p, idx) => ({
+        procedimento_id: procedimentoId,
+        numero: idx + 1,
+        texto: p.texto || '',
+        imagem_url: p.imagem_url || null
+      }))
+      const { error: insErr } = await supabase.from('faq_passos').insert(rows)
+      if (insErr) throw insErr
+    }
+    this._faqUltimaFonte = 'SUPABASE'
   },
 
   // Upload de imagem do passo no Supabase Storage (bucket "faq"). Retorna a URL pública.

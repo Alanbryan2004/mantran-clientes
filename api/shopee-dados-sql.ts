@@ -17,8 +17,8 @@ const SQL_CONFIG: sql.config = {
   options: {
     encrypt: true,
     trustServerCertificate: true,
-    connectTimeout: 8000,
-    requestTimeout: 20000
+    connectTimeout: 2500,
+    requestTimeout: 10000
   }
 }
 
