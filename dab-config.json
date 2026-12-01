@@ -36,10 +36,7 @@
     },
     "telemetry": {
       "open-telemetry": {
-        "enabled": true,
-        "endpoint": "@env('OTEL_EXPORTER_OTLP_ENDPOINT')",
-        "headers": "@env('OTEL_EXPORTER_OTLP_HEADERS')",
-        "service-name": "@env('OTEL_SERVICE_NAME')"
+        "enabled": false
       }
     }
   },
@@ -47,7 +44,7 @@
   "entities": {
     "usuario": {
       "source": {
-        "object": "dbo.usuario",
+        "object": "dbo.Usuario",
         "type": "table"
       },
       "graphql": {
@@ -73,7 +70,7 @@
     },
     "clientes": {
       "source": {
-        "object": "dbo.clientes",
+        "object": "dbo.Clientes",
         "type": "table"
       },
       "graphql": {
@@ -121,7 +118,7 @@
     },
     "bases": {
       "source": {
-        "object": "dbo.bases",
+        "object": "dbo.Bases",
         "type": "table"
       },
       "graphql": {
@@ -159,7 +156,7 @@
     },
     "usuarios_gpo": {
       "source": {
-        "object": "dbo.usuarios_gpo",
+        "object": "dbo.Usuarios_GPO",
         "type": "table"
       },
       "graphql": {
@@ -185,7 +182,7 @@
     },
     "modulos": {
       "source": {
-        "object": "dbo.modulos",
+        "object": "dbo.Modulos",
         "type": "table"
       },
       "graphql": {
@@ -211,7 +208,7 @@
     },
     "modulos_mantran": {
       "source": {
-        "object": "dbo.modulos_mantran",
+        "object": "dbo.Modulos_Mantran",
         "type": "table"
       },
       "graphql": {
@@ -237,7 +234,7 @@
     },
     "projetos": {
       "source": {
-        "object": "dbo.projetos",
+        "object": "dbo.Projetos",
         "type": "table"
       },
       "graphql": {
@@ -263,7 +260,7 @@
     },
     "projeto_colunas": {
       "source": {
-        "object": "dbo.projeto_colunas",
+        "object": "dbo.Projeto_Colunas",
         "type": "table"
       },
       "graphql": {
@@ -289,7 +286,7 @@
     },
     "projeto_bases": {
       "source": {
-        "object": "dbo.projeto_bases",
+        "object": "dbo.Projeto_Bases",
         "type": "table"
       },
       "graphql": {
@@ -315,7 +312,7 @@
     },
     "projeto_dados": {
       "source": {
-        "object": "dbo.projeto_dados",
+        "object": "dbo.Projeto_Dados",
         "type": "table"
       },
       "graphql": {
@@ -341,7 +338,7 @@
     },
     "leo_empresas": {
       "source": {
-        "object": "dbo.leo_empresas",
+        "object": "dbo.Leo_Empresas",
         "type": "table"
       },
       "graphql": {
@@ -389,7 +386,7 @@
     },
     "leo_usuarios": {
       "source": {
-        "object": "dbo.leo_usuarios",
+        "object": "dbo.Leo_Usuarios",
         "type": "table"
       },
       "graphql": {
@@ -415,7 +412,7 @@
     },
     "leo_modulos": {
       "source": {
-        "object": "dbo.leo_modulos",
+        "object": "dbo.Leo_Modulos",
         "type": "table"
       },
       "graphql": {
@@ -1451,8 +1448,12 @@
     },
     "ranking": {
       "source": {
-        "object": "dbo.ranking",
-        "type": "table"
+        "object": "dbo.Ranking",
+        "type": "table",
+        "key-fields": [
+          "Cliente",
+          "Base Dados"
+        ]
       },
       "graphql": {
         "enabled": true,
@@ -1473,7 +1474,11 @@
             }
           ]
         }
-      ]
+      ],
+      "mappings": {
+        "Base Dados": "base_dados",
+        "Tamanho banco": "tamanho_banco"
+      }
     },
     "rh_ponto": {
       "source": {
@@ -1808,6 +1813,65 @@
           "actions": [
             {
               "action": "*"
+            }
+          ]
+        }
+      ]
+    },
+    "vw_horas_tecnico_semana": {
+      "source": {
+        "object": "dbo.vw_horas_tecnico_semana",
+        "type": "view",
+        "key-fields": [
+          "tecnico_id",
+          "semana"
+        ]
+      },
+      "graphql": {
+        "enabled": true,
+        "type": {
+          "singular": "vw_horas_tecnico_semana",
+          "plural": "vw_horas_tecnico_semanas"
+        }
+      },
+      "rest": {
+        "enabled": true
+      },
+      "permissions": [
+        {
+          "role": "anonymous",
+          "actions": [
+            {
+              "action": "read"
+            }
+          ]
+        }
+      ]
+    },
+    "vw_produtividade_telas_semana": {
+      "source": {
+        "object": "dbo.vw_produtividade_telas_semana",
+        "type": "view",
+        "key-fields": [
+          "tecnico_id"
+        ]
+      },
+      "graphql": {
+        "enabled": true,
+        "type": {
+          "singular": "vw_produtividade_telas_semana",
+          "plural": "vw_produtividade_telas_semanas"
+        }
+      },
+      "rest": {
+        "enabled": true
+      },
+      "permissions": [
+        {
+          "role": "anonymous",
+          "actions": [
+            {
+              "action": "read"
             }
           ]
         }

@@ -213,11 +213,23 @@ export default function CadastroTelas() {
                                     </>
                                 ) : (
                                     <>
-                                        <option>Operacao</option>
-                                        <option>Financeiro</option>
-                                        <option>WMS</option>
-                                        <option>Seguranca</option>
-                                        <option>Oficina</option>
+                                        <option value="Operacao">Operação</option>
+                                        <option value="Financeiro">Financeiro</option>
+                                        <option value="EDI Proceda">EDI Proceda</option>
+                                        <option value="Oficina">Oficina</option>
+                                        <option value="Indicadores">Indicadores</option>
+                                        <option value="Gerador de Relatório">Gerador de Relatório</option>
+                                        <option value="Comercial">Comercial</option>
+                                        <option value="CRM">CRM</option>
+                                        <option value="Seguranca">Segurança</option>
+                                        <option value="WMS">WMS</option>
+                                        <option value="WMS Coletor">WMS Coletor</option>
+                                        <option value="Roteirizador">Roteirizador</option>
+                                        <option value="Baixa XML">Baixa XML</option>
+                                        <option value="Mantran Vendas">Mantran Vendas</option>
+                                        <option value="Localize Cargas">Localize Cargas</option>
+                                        <option value="Mobile">Mobile</option>
+                                        <option value="Torre de Controle">Torre de Controle</option>
                                     </>
                                 )}
                             </select>
