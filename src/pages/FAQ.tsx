@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams, useParams, useNavigate } from 'react-router-dom'
 import {
-  BookOpen, Search, Plus, Pencil, Trash2, X, Save, ChevronRight,
+  BookOpen, Search, Plus, Pencil, Trash2, X, Save, ChevronRight, ChevronDown,
   Image as ImageIcon, GripVertical, Bold, FolderPlus, ArrowLeft,
-  FileCode, Upload, CheckCircle2, AlertCircle, Loader2, Sparkles, FileText,
+  FileCode, Upload, CheckCircle2, AlertCircle, AlertTriangle, Loader2, Sparkles, FileText,
   Share2, Check, Link2, Maximize2, Minimize2, Download, Database
 } from 'lucide-react'
 import { api, type FaqCategoria, type FaqProcedimento, type FaqPasso, type FaqBotao } from '../lib/api'
@@ -401,6 +401,22 @@ export function FAQ() {
     return Array.from(set).sort((a, b) => a.localeCompare(b))
   }, [categorias])
 
+  const caminhosExistentes = useMemo(() => {
+    const map = new Map<string, { valor: string; detalhe?: string }>()
+    categorias.forEach(c => {
+      ;(c.procedimentos || []).forEach(p => {
+        const cm = (p.caminho_menu || '').trim()
+        if (!cm) return
+        const chave = normalizarChaveFaq(cm)
+        if (!map.has(chave)) {
+          const detalhe = [c.modulo, c.nome].filter(Boolean).join(' › ')
+          map.set(chave, { valor: cm, detalhe: detalhe || undefined })
+        }
+      })
+    })
+    return Array.from(map.values()).sort((a, b) => a.valor.localeCompare(b.valor))
+  }, [categorias])
+
   const categoriasFiltradas = useMemo(() => {
     if (!busca.trim()) return categorias
     return categorias
@@ -781,13 +797,14 @@ export function FAQ() {
         <ImportarHtmlModal
           categorias={categorias}
           modulosExistentes={modulosExistentes}
+          caminhosExistentes={caminhosExistentes}
           usuario={user}
           onClose={() => setModalImportar(false)}
           onCarregarNoEditor={(dados) => {
             setModalImportar(false)
             const catExiste = categorias.find(c =>
-              c.nome.toLowerCase() === (dados.categoria || '').toLowerCase() &&
-              (!dados.modulo || (c.modulo || '').toLowerCase() === dados.modulo.toLowerCase())
+              normalizarChaveFaq(c.nome) === normalizarChaveFaq(dados.categoria || '') &&
+              (!dados.modulo || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(dados.modulo))
             )
             setModalProc({
               novo: true,
@@ -807,6 +824,380 @@ export function FAQ() {
 }
 
 // ============================================================
+// HELPERS E COMPONENTES REUTILIZÁVEIS (COMBO EXISTENTES + CONFIRMAÇÃO DE NOVOS)
+// ============================================================
+function normalizarChaveFaq(s: string): string {
+  return (s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+function distanciaLevenshtein(a: string, b: string): number {
+  const m = a.length
+  const n = b.length
+  if (m === 0) return n
+  if (n === 0) return m
+  const dp: number[] = Array.from({ length: n + 1 }, (_, i) => i)
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0]
+    dp[0] = i
+    for (let j = 1; j <= n; j++) {
+      const tmp = dp[j]
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+      prev = tmp
+    }
+  }
+  return dp[n]
+}
+
+interface OpcaoComboFaq {
+  valor: string
+  detalhe?: string
+}
+
+function encontrarMatchExatoFaq(valor: string, opcoes: OpcaoComboFaq[]): OpcaoComboFaq | null {
+  const chave = normalizarChaveFaq(valor)
+  if (!chave) return null
+  return opcoes.find(o => normalizarChaveFaq(o.valor) === chave) || null
+}
+
+function encontrarSemelhanteFaq(valor: string, opcoes: OpcaoComboFaq[]): string | null {
+  const chave = normalizarChaveFaq(valor)
+  if (!chave || chave.length < 3) return null
+  let melhor: { valor: string; score: number } | null = null
+  for (const op of opcoes) {
+    const oc = normalizarChaveFaq(op.valor)
+    if (!oc || oc === chave) continue
+    // Contém / prefixo
+    if (oc.includes(chave) || chave.includes(oc)) {
+      const diff = Math.abs(oc.length - chave.length)
+      if (!melhor || diff < melhor.score) melhor = { valor: op.valor, score: diff }
+      continue
+    }
+    const dist = distanciaLevenshtein(chave, oc)
+    const limite = Math.max(2, Math.floor(Math.max(chave.length, oc.length) * 0.3))
+    if (dist <= limite && (!melhor || dist < melhor.score)) {
+      melhor = { valor: op.valor, score: dist }
+    }
+  }
+  return melhor ? melhor.valor : null
+}
+
+function ComboCampoExistente({
+  label,
+  value,
+  onChange,
+  opcoes,
+  placeholder,
+  labelClassName,
+  inputClassName,
+  hint,
+  onSelectOpcao
+}: {
+  label: string
+  value: string
+  onChange: (v: string) => void
+  opcoes: OpcaoComboFaq[]
+  placeholder?: string
+  labelClassName?: string
+  inputClassName?: string
+  hint?: string
+  onSelectOpcao?: (op: OpcaoComboFaq) => void
+}) {
+  const [aberto, setAberto] = useState(false)
+  const [mostrarTodas, setMostrarTodas] = useState(false)
+  const wrapperRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const handleClickFora = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setAberto(false)
+        setMostrarTodas(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickFora)
+    return () => document.removeEventListener('mousedown', handleClickFora)
+  }, [])
+
+  const matchExato = useMemo(() => encontrarMatchExatoFaq(value, opcoes), [value, opcoes])
+  const semelhante = useMemo(
+    () => (value.trim() && !matchExato ? encontrarSemelhanteFaq(value, opcoes) : null),
+    [value, matchExato, opcoes]
+  )
+  const ehNovo = value.trim().length > 0 && !matchExato
+
+  const opcoesFiltradas = useMemo(() => {
+    const q = normalizarChaveFaq(value)
+    if (!q || mostrarTodas) return opcoes
+    return opcoes.filter(
+      o => normalizarChaveFaq(o.valor).includes(q) || (o.detalhe && normalizarChaveFaq(o.detalhe).includes(q))
+    )
+  }, [opcoes, value, mostrarTodas])
+
+  const selecionar = (op: OpcaoComboFaq) => {
+    onChange(op.valor)
+    if (onSelectOpcao) onSelectOpcao(op)
+    setAberto(false)
+    setMostrarTodas(false)
+  }
+
+  return (
+    <div ref={wrapperRef} className="relative">
+      <div className="flex items-center justify-between gap-1 mb-1">
+        <label className={labelClassName || 'block text-[11px] font-bold text-slate-500'}>
+          {label}
+        </label>
+        {value.trim() && (
+          matchExato ? (
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded-full inline-flex items-center gap-0.5">
+              <Check className="w-2.5 h-2.5" /> Existente
+            </span>
+          ) : (
+            <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-300 px-1.5 py-0.2 rounded-full inline-flex items-center gap-0.5">
+              <AlertTriangle className="w-2.5 h-2.5" /> Novo
+            </span>
+          )
+        )}
+      </div>
+
+      <div className="relative flex items-center">
+        <input
+          value={value}
+          onFocus={() => {
+            setAberto(true)
+            if (matchExato) setMostrarTodas(true)
+          }}
+          onChange={e => {
+            onChange(e.target.value)
+            setMostrarTodas(false)
+            setAberto(true)
+          }}
+          onBlur={() => {
+            // Se bateu exatamente ignorando maiúsculas/acentos, padroniza para a grafia já cadastrada
+            if (matchExato && matchExato.valor !== value) {
+              onChange(matchExato.valor)
+            }
+          }}
+          placeholder={placeholder}
+          autoComplete="off"
+          className={clsx(
+            inputClassName || 'w-full pl-3 pr-8 py-1.5 rounded-lg bg-slate-50 border text-sm text-slate-800 focus:outline-none transition-colors',
+            ehNovo
+              ? 'border-amber-400 bg-amber-50/30 focus:border-amber-500'
+              : matchExato
+                ? 'border-emerald-300 bg-emerald-50/20 focus:border-emerald-500'
+                : 'border-slate-300 focus:border-brand-500'
+          )}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          onMouseDown={e => {
+            e.preventDefault()
+            if (aberto) {
+              setAberto(false)
+              setMostrarTodas(false)
+            } else {
+              setAberto(true)
+              setMostrarTodas(true)
+            }
+          }}
+          className="absolute right-1.5 p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+          title={opcoes.length > 0 ? `Ver ${opcoes.length} opção(ões) já cadastrada(s)` : 'Sem opções anteriores'}
+        >
+          <ChevronDown className={clsx('w-4 h-4 transition-transform', aberto && 'rotate-180')} />
+        </button>
+      </div>
+
+      {/* Sugestão imediata de correção quando digitou novo parecido com existente */}
+      {ehNovo && (
+        <div className="mt-1 flex items-center flex-wrap gap-1.5 text-[10px] text-amber-700">
+          <span>Ainda não cadastrado.</span>
+          {semelhante && (
+            <button
+              type="button"
+              onMouseDown={e => {
+                e.preventDefault()
+                const op = opcoes.find(o => o.valor === semelhante)
+                if (op) selecionar(op)
+                else onChange(semelhante)
+              }}
+              className="font-bold underline text-brand-700 hover:text-brand-800 cursor-pointer"
+            >
+              Usar &ldquo;{semelhante}&rdquo;?
+            </button>
+          )}
+        </div>
+      )}
+
+      {!ehNovo && hint && (
+        <p className="text-[11px] text-slate-400 mt-1">{hint}</p>
+      )}
+
+      {/* Dropdown sempre acessível com todos os valores já utilizados */}
+      {aberto && (
+        <div className="absolute left-0 right-0 mt-1 z-[10050] bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden animate-in fade-in duration-100">
+          <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Já cadastrados ({opcoesFiltradas.length})</span>
+            {!mostrarTodas && value.trim() && opcoesFiltradas.length < opcoes.length && (
+              <button
+                type="button"
+                onMouseDown={e => { e.preventDefault(); setMostrarTodas(true) }}
+                className="text-brand-600 hover:underline normal-case font-semibold cursor-pointer"
+              >
+                Ver todos ({opcoes.length})
+              </button>
+            )}
+          </div>
+          <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 scrollbar-clean">
+            {opcoesFiltradas.length === 0 ? (
+              <div className="px-3 py-2.5 text-xs text-slate-400">
+                Nenhuma opção existente encontrada para &ldquo;{value.trim()}&rdquo;.
+              </div>
+            ) : (
+              opcoesFiltradas.map((op, i) => {
+                const selecionado = normalizarChaveFaq(op.valor) === normalizarChaveFaq(value)
+                return (
+                  <button
+                    key={`${op.valor}-${op.detalhe || i}`}
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault()
+                      selecionar(op)
+                    }}
+                    className={clsx(
+                      'w-full text-left px-3 py-2 text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer',
+                      selecionado
+                        ? 'bg-emerald-50 text-emerald-800 font-bold'
+                        : 'text-slate-700 hover:bg-brand-50 hover:text-brand-800'
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold">{op.valor}</div>
+                      {op.detalhe && (
+                        <div className="text-[10px] text-slate-400 truncate">{op.detalhe}</div>
+                      )}
+                    </div>
+                    {selecionado && <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                  </button>
+                )
+              })
+            )}
+          </div>
+          {ehNovo && (
+            <button
+              type="button"
+              onMouseDown={e => {
+                e.preventDefault()
+                setAberto(false)
+                setMostrarTodas(false)
+              }}
+              className="w-full text-left px-3 py-2 bg-amber-50/80 hover:bg-amber-100/80 border-t border-amber-200 text-xs text-amber-800 font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Manter como novo: &ldquo;{value.trim()}&rdquo;</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface ItemNovoConfirmacao {
+  campoKey: 'modulo' | 'categoria' | 'caminhoMenu'
+  campoLabel: string
+  valor: string
+  sugestao?: string | null
+}
+
+function ConfirmarNovosValoresModal({
+  novos,
+  onCancelar,
+  onConfirmar,
+  onAplicarSugestao
+}: {
+  novos: ItemNovoConfirmacao[]
+  onCancelar: () => void
+  onConfirmar: () => void
+  onAplicarSugestao?: (campoKey: 'modulo' | 'categoria' | 'caminhoMenu', valorSugerido: string) => void
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-[10060] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+      onClick={onCancelar}
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl border border-amber-200 w-full max-w-md overflow-hidden animate-in fade-in duration-150"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="p-4 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <div>
+            <h4 className="text-sm font-black text-slate-900">
+              {novos.length === 1 ? 'Novo valor detectado' : `${novos.length} valores novos detectados`}
+            </h4>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Os campos abaixo ainda não existem cadastrados no FAQ. Confira se não houve erro de digitação antes de incluir:
+            </p>
+          </div>
+        </div>
+
+        <div className="p-4 space-y-2.5">
+          {novos.map(item => (
+            <div key={item.campoKey} className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{item.campoLabel}</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                  Será criado novo
+                </span>
+              </div>
+              <p className="text-sm font-black text-slate-900 break-words">&ldquo;{item.valor}&rdquo;</p>
+              {item.sugestao && onAplicarSugestao && (
+                <div className="pt-1 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-500">Já existe parecido:</span>
+                  <button
+                    type="button"
+                    onClick={() => onAplicarSugestao(item.campoKey, item.sugestao!)}
+                    className="px-2 py-1 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 font-bold text-[11px] transition-colors cursor-pointer"
+                  >
+                    Usar &ldquo;{item.sugestao}&rdquo;
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancelar}
+            className="py-2 px-3.5 text-xs font-bold rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 cursor-pointer"
+          >
+            Voltar e revisar
+          </button>
+          <button
+            type="button"
+            onClick={onConfirmar}
+            className="py-2 px-4 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white flex items-center gap-1.5 shadow-sm cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Sim, incluir mesmo assim
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ============================================================
 // MODAL: Criar/Editar Seção
 // ============================================================
 function CategoriaModal({ categoria, proximaOrdem, modulosExistentes, onClose, onSaved }: {
@@ -819,16 +1210,38 @@ function CategoriaModal({ categoria, proximaOrdem, modulosExistentes, onClose, o
   const [nome, setNome] = useState(categoria?.nome || '')
   const [modulo, setModulo] = useState(categoria?.modulo || '')
   const [salvando, setSalvando] = useState(false)
+  const [confirmacaoNovos, setConfirmacaoNovos] = useState<ItemNovoConfirmacao[] | null>(null)
 
-  const salvar = async () => {
-    if (!nome.trim()) { alert('Informe o nome da seção.'); return }
+  const opcoesModulo = useMemo<OpcaoComboFaq[]>(
+    () => modulosExistentes.map(m => ({ valor: m })),
+    [modulosExistentes]
+  )
+
+  const executarSalvar = async (moduloFinal: string) => {
     setSalvando(true)
     try {
-      if (categoria) await api.updateFaqCategoria(categoria.id, { nome, modulo: modulo || null })
-      else await api.createFaqCategoria({ nome, modulo: modulo || null, ordem: proximaOrdem })
+      const modLimpo = moduloFinal.trim()
+      const modCanonico = encontrarMatchExatoFaq(modLimpo, opcoesModulo)?.valor || modLimpo
+      if (categoria) await api.updateFaqCategoria(categoria.id, { nome: nome.trim(), modulo: modCanonico || null })
+      else await api.createFaqCategoria({ nome: nome.trim(), modulo: modCanonico || null, ordem: proximaOrdem })
       onSaved()
     } catch (e: any) { alert('Erro ao salvar: ' + (e?.message || e)) }
     finally { setSalvando(false) }
+  }
+
+  const salvar = async () => {
+    if (!nome.trim()) { alert('Informe o nome da seção.'); return }
+    const modTrim = modulo.trim()
+    if (modTrim && !encontrarMatchExatoFaq(modTrim, opcoesModulo)) {
+      setConfirmacaoNovos([{
+        campoKey: 'modulo',
+        campoLabel: 'Módulo',
+        valor: modTrim,
+        sugestao: encontrarSemelhanteFaq(modTrim, opcoesModulo)
+      }])
+      return
+    }
+    await executarSalvar(modulo)
   }
 
   return (
@@ -839,20 +1252,16 @@ function CategoriaModal({ categoria, proximaOrdem, modulosExistentes, onClose, o
           <button onClick={onClose} className="text-slate-400 hover:text-slate-700"><X className="w-5 h-5" /></button>
         </div>
         <div className="p-5 space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1.5">Módulo</label>
-            <input
-              value={modulo}
-              onChange={e => setModulo(e.target.value)}
-              list="faq-modulos-list"
-              placeholder="Ex: Shopee, Operação, Faturamento…"
-              className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-800 text-sm focus:border-brand-500 focus:outline-none"
-            />
-            <datalist id="faq-modulos-list">
-              {modulosExistentes.map(m => <option key={m} value={m} />)}
-            </datalist>
-            <p className="text-[11px] text-slate-400 mt-1">Agrupa esta seção na barra lateral. Escolha um existente ou digite um novo.</p>
-          </div>
+          <ComboCampoExistente
+            label="Módulo"
+            labelClassName="block text-xs font-bold text-slate-600"
+            inputClassName="w-full pl-3 pr-8 py-2 rounded-lg bg-slate-50 border text-slate-800 text-sm focus:outline-none transition-colors"
+            value={modulo}
+            onChange={setModulo}
+            opcoes={opcoesModulo}
+            placeholder="Selecione um existente ou digite um novo…"
+            hint="Agrupa esta seção na barra lateral. Clique para ver todos os módulos já cadastrados."
+          />
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1.5">Nome da seção</label>
             <input value={nome} onChange={e => setNome(e.target.value)} placeholder="Ex: Cadastros, Importação de planilhas…" autoFocus className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-800 text-sm focus:border-brand-500 focus:outline-none" />
@@ -863,6 +1272,21 @@ function CategoriaModal({ categoria, proximaOrdem, modulosExistentes, onClose, o
           <button onClick={salvar} disabled={salvando} className="py-2 px-4 text-xs font-bold rounded-lg bg-brand-600 text-white hover:bg-brand-700 flex items-center gap-1.5 disabled:opacity-50"><Save className="w-3.5 h-3.5" /> {salvando ? 'Salvando…' : 'Salvar'}</button>
         </div>
       </div>
+
+      {confirmacaoNovos && (
+        <ConfirmarNovosValoresModal
+          novos={confirmacaoNovos}
+          onCancelar={() => setConfirmacaoNovos(null)}
+          onAplicarSugestao={(_campo, sugerido) => {
+            setModulo(sugerido)
+            setConfirmacaoNovos(null)
+          }}
+          onConfirmar={() => {
+            setConfirmacaoNovos(null)
+            executarSalvar(modulo)
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -1029,6 +1453,7 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
   const [salvando, setSalvando] = useState(false)
   const [uploadingIdx, setUploadingIdx] = useState<number | null>(null)
   const [modalImportarInterno, setModalImportarInterno] = useState(false)
+  const [confirmacaoNovos, setConfirmacaoNovos] = useState<ItemNovoConfirmacao[] | null>(null)
 
   const addBotao = () => setBotoes(prev => [...prev, { label: '', url: '', filename: null }])
   const removeBotao = (i: number) => setBotoes(prev => prev.filter((_, idx) => idx !== i))
@@ -1050,6 +1475,22 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
     const set = new Set<string>()
     categorias.forEach(c => { if (c.modulo && c.modulo.trim()) set.add(c.modulo.trim()) })
     return Array.from(set).sort((a, b) => a.localeCompare(b))
+  }, [categorias])
+
+  const caminhosExistentes = useMemo(() => {
+    const map = new Map<string, { valor: string; detalhe?: string }>()
+    categorias.forEach(c => {
+      ;(c.procedimentos || []).forEach(p => {
+        const cm = (p.caminho_menu || '').trim()
+        if (!cm) return
+        const chave = normalizarChaveFaq(cm)
+        if (!map.has(chave)) {
+          const detalhe = [c.modulo, c.nome].filter(Boolean).join(' › ')
+          map.set(chave, { valor: cm, detalhe: detalhe || undefined })
+        }
+      })
+    })
+    return Array.from(map.values()).sort((a, b) => a.valor.localeCompare(b.valor))
   }, [categorias])
 
   // Seções agrupadas por módulo (para os optgroups do select).
@@ -1098,31 +1539,61 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
     finally { setUploadingIdx(null) }
   }
 
-  const salvar = async () => {
-    if (!titulo.trim()) { alert('Informe o título do procedimento.'); return }
-    if (criandoSecao && !novaSecaoNome.trim()) { alert('Informe o nome da nova seção.'); return }
-    if (!criandoSecao && !categoriaId) { alert('Selecione a seção.'); return }
+  const opcoesModuloProc = useMemo<OpcaoComboFaq[]>(
+    () => modulosExistentes.map(m => ({ valor: m })),
+    [modulosExistentes]
+  )
+
+  const opcoesSecaoProc = useMemo<OpcaoComboFaq[]>(() => {
+    const modChave = normalizarChaveFaq(novaSecaoModulo)
+    const lista = categorias.map(c => ({
+      valor: c.nome,
+      detalhe: c.modulo ? `Módulo: ${c.modulo}` : 'Sem módulo'
+    }))
+    if (!modChave) return lista
+    return [...lista].sort((a, b) => {
+      const aMatch = normalizarChaveFaq(a.detalhe || '').includes(modChave) ? 0 : 1
+      const bMatch = normalizarChaveFaq(b.detalhe || '').includes(modChave) ? 0 : 1
+      if (aMatch !== bMatch) return aMatch - bMatch
+      return a.valor.localeCompare(b.valor)
+    })
+  }, [categorias, novaSecaoModulo])
+
+  const executarSalvar = async () => {
     setSalvando(true)
     try {
       // Cria a seção nova (com módulo), se o usuário escolheu "+ Nova seção".
       let catId = categoriaId
       if (criandoSecao) {
-        const novaCat = await api.createFaqCategoria({
-          nome: novaSecaoNome.trim(),
-          modulo: novaSecaoModulo.trim() || null,
-          ordem: categorias.length + 1
-        })
-        catId = novaCat.id
+        const modLimpo = novaSecaoModulo.trim()
+        const modCanonico = encontrarMatchExatoFaq(modLimpo, opcoesModuloProc)?.valor || modLimpo
+        const secaoTrim = novaSecaoNome.trim()
+        const existente = categorias.find(c =>
+          normalizarChaveFaq(c.nome) === normalizarChaveFaq(secaoTrim) &&
+          (!modCanonico || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(modCanonico))
+        )
+        if (existente) {
+          catId = existente.id
+        } else {
+          const novaCat = await api.createFaqCategoria({
+            nome: secaoTrim,
+            modulo: modCanonico || null,
+            ordem: categorias.length + 1
+          })
+          catId = novaCat.id
+        }
       }
+      const caminhoTrim = caminhoMenu.trim()
+      const caminhoCanonico = encontrarMatchExatoFaq(caminhoTrim, caminhosExistentes)?.valor || caminhoTrim
       const botoesLimpos = botoes
         .map(b => ({ label: (b.label || '').trim(), url: (b.url || '').trim(), filename: b.filename || null }))
         .filter(b => b.label && b.url)
       let procId = proc?.id
       if (proc) {
-        await api.updateFaqProcedimento(proc.id, { categoria_id: catId, titulo, descricao: descricao || null, caminho_menu: caminhoMenu || null, botoes: botoesLimpos })
+        await api.updateFaqProcedimento(proc.id, { categoria_id: catId, titulo, descricao: descricao || null, caminho_menu: caminhoCanonico || null, botoes: botoesLimpos })
       } else {
         const novo = await api.createFaqProcedimento({
-          categoria_id: catId, titulo, descricao: descricao || null, caminho_menu: caminhoMenu || null, botoes: botoesLimpos,
+          categoria_id: catId, titulo, descricao: descricao || null, caminho_menu: caminhoCanonico || null, botoes: botoesLimpos,
           criado_por_id: usuario?.id || null, criado_por_nome: usuario?.nome || usuario?.login || null
         })
         procId = novo.id
@@ -1131,6 +1602,53 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
       onSaved(procId)
     } catch (e: any) { alert('Erro ao salvar: ' + (e?.message || e)) }
     finally { setSalvando(false) }
+  }
+
+  const salvar = async () => {
+    if (!titulo.trim()) { alert('Informe o título do procedimento.'); return }
+    if (criandoSecao && !novaSecaoNome.trim()) { alert('Informe o nome da nova seção.'); return }
+    if (!criandoSecao && !categoriaId) { alert('Selecione a seção.'); return }
+
+    const novos: ItemNovoConfirmacao[] = []
+    if (criandoSecao) {
+      const modTrim = novaSecaoModulo.trim()
+      if (modTrim && !encontrarMatchExatoFaq(modTrim, opcoesModuloProc)) {
+        novos.push({
+          campoKey: 'modulo',
+          campoLabel: 'Módulo',
+          valor: modTrim,
+          sugestao: encontrarSemelhanteFaq(modTrim, opcoesModuloProc)
+        })
+      }
+      const secTrim = novaSecaoNome.trim()
+      const jaExisteSecao = categorias.some(c =>
+        normalizarChaveFaq(c.nome) === normalizarChaveFaq(secTrim) &&
+        (!modTrim || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(modTrim))
+      )
+      if (secTrim && !jaExisteSecao) {
+        novos.push({
+          campoKey: 'categoria',
+          campoLabel: 'Seção (Categoria)',
+          valor: secTrim,
+          sugestao: encontrarSemelhanteFaq(secTrim, opcoesSecaoProc)
+        })
+      }
+    }
+    const cmTrim = caminhoMenu.trim()
+    if (cmTrim && !encontrarMatchExatoFaq(cmTrim, caminhosExistentes)) {
+      novos.push({
+        campoKey: 'caminhoMenu',
+        campoLabel: 'Caminho (Menu Breadcrumb)',
+        valor: cmTrim,
+        sugestao: encontrarSemelhanteFaq(cmTrim, caminhosExistentes)
+      })
+    }
+
+    if (novos.length > 0) {
+      setConfirmacaoNovos(novos)
+      return
+    }
+    await executarSalvar()
   }
 
   return (
@@ -1177,28 +1695,34 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
 
           {criandoSecao && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-brand-50/60 border border-brand-200">
-              <div>
-                <label className="block text-xs font-bold text-brand-700 mb-1.5">Módulo da nova seção</label>
-                <input
-                  value={novaSecaoModulo}
-                  onChange={e => setNovaSecaoModulo(e.target.value)}
-                  list="faq-modulos-list-proc"
-                  placeholder="Ex: Shopee, Operação…"
-                  className="w-full px-3 py-2 rounded-lg bg-white border border-brand-300 text-slate-800 text-sm focus:border-brand-500 focus:outline-none"
-                />
-                <datalist id="faq-modulos-list-proc">
-                  {modulosExistentes.map(m => <option key={m} value={m} />)}
-                </datalist>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-brand-700 mb-1.5">Nome da nova seção</label>
-                <input
-                  value={novaSecaoNome}
-                  onChange={e => setNovaSecaoNome(e.target.value)}
-                  placeholder="Ex: Cadastros"
-                  className="w-full px-3 py-2 rounded-lg bg-white border border-brand-300 text-slate-800 text-sm focus:border-brand-500 focus:outline-none"
-                />
-              </div>
+              <ComboCampoExistente
+                label="Módulo da nova seção"
+                labelClassName="block text-xs font-bold text-brand-700"
+                inputClassName="w-full pl-3 pr-8 py-2 rounded-lg bg-white border text-slate-800 text-sm focus:outline-none transition-colors"
+                value={novaSecaoModulo}
+                onChange={setNovaSecaoModulo}
+                opcoes={opcoesModuloProc}
+                placeholder="Selecione existente ou digite novo…"
+              />
+              <ComboCampoExistente
+                label="Nome da nova seção"
+                labelClassName="block text-xs font-bold text-brand-700"
+                inputClassName="w-full pl-3 pr-8 py-2 rounded-lg bg-white border text-slate-800 text-sm focus:outline-none transition-colors"
+                value={novaSecaoNome}
+                onChange={setNovaSecaoNome}
+                opcoes={opcoesSecaoProc}
+                placeholder="Ex: Cadastros"
+                onSelectOpcao={(op) => {
+                  const cat = categorias.find(c =>
+                    normalizarChaveFaq(c.nome) === normalizarChaveFaq(op.valor) &&
+                    (!novaSecaoModulo.trim() || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(novaSecaoModulo))
+                  )
+                  if (cat) {
+                    setCategoriaId(cat.id)
+                    setCriandoSecao(false)
+                  }
+                }}
+              />
             </div>
           )}
           <div>
@@ -1256,11 +1780,16 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
               )}
             />
           </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1.5">Caminho no menu (breadcrumb)</label>
-            <input value={caminhoMenu} onChange={e => setCaminhoMenu(e.target.value)} placeholder="Ex: Módulo Shopee › Cadastros › Veículo" className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-800 text-sm focus:border-brand-500 focus:outline-none" />
-            <p className="text-[11px] text-slate-400 mt-1">Separe os níveis com › (ou &gt;). Ex.: Módulo Operação › Cadastros › Motorista</p>
-          </div>
+          <ComboCampoExistente
+            label="Caminho no menu (breadcrumb)"
+            labelClassName="block text-xs font-bold text-slate-600"
+            inputClassName="w-full pl-3 pr-8 py-2 rounded-lg bg-slate-50 border text-slate-800 text-sm focus:outline-none transition-colors"
+            value={caminhoMenu}
+            onChange={setCaminhoMenu}
+            opcoes={caminhosExistentes}
+            placeholder="Selecione um caminho já utilizado ou digite um novo…"
+            hint="Separe os níveis com › (ou >). Ex.: Módulo Operação › Cadastros › Motorista"
+          />
 
           <div className="pt-2 border-t border-slate-200">
             <div className="flex items-center justify-between mb-2">
@@ -1366,6 +1895,7 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
         <ImportarHtmlModal
           categorias={categorias}
           modulosExistentes={modulosExistentes}
+          caminhosExistentes={caminhosExistentes}
           usuario={usuario}
           onClose={() => setModalImportarInterno(false)}
           onCarregarNoEditor={(dados) => {
@@ -1375,8 +1905,8 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
             if (dados.caminhoMenu) setCaminhoMenu(dados.caminhoMenu)
             if (dados.categoria) {
               const encontrada = categorias.find(c =>
-                c.nome.toLowerCase() === dados.categoria.toLowerCase() &&
-                (!dados.modulo || (c.modulo || '').toLowerCase() === dados.modulo.toLowerCase())
+                normalizarChaveFaq(c.nome) === normalizarChaveFaq(dados.categoria) &&
+                (!dados.modulo || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(dados.modulo))
               )
               if (encontrada) {
                 setCategoriaId(encontrada.id)
@@ -1398,6 +1928,26 @@ function ProcedimentoModal({ proc, categoriaIdInicial, categorias, usuario, dado
           onSalvoDireto={(novoProcId) => {
             setModalImportarInterno(false)
             onSaved(novoProcId)
+          }}
+        />
+      )}
+
+      {confirmacaoNovos && (
+        <ConfirmarNovosValoresModal
+          novos={confirmacaoNovos}
+          onCancelar={() => setConfirmacaoNovos(null)}
+          onAplicarSugestao={(campoKey, valorSugerido) => {
+            if (campoKey === 'modulo') setNovaSecaoModulo(valorSugerido)
+            if (campoKey === 'categoria') setNovaSecaoNome(valorSugerido)
+            if (campoKey === 'caminhoMenu') setCaminhoMenu(valorSugerido)
+            setConfirmacaoNovos(prev => {
+              const restantes = (prev || []).filter(i => i.campoKey !== campoKey)
+              return restantes.length > 0 ? restantes : null
+            })
+          }}
+          onConfirmar={() => {
+            setConfirmacaoNovos(null)
+            executarSalvar()
           }}
         />
       )}
@@ -1593,9 +2143,10 @@ function PassoEditor({ index, total, passo, uploading, onTexto, onUpload, onRemo
 // ============================================================
 // MODAL: Importador Inteligente de HTML
 // ============================================================
-function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, onCarregarNoEditor, onSalvoDireto }: {
+function ImportarHtmlModal({ categorias, modulosExistentes, caminhosExistentes, usuario, onClose, onCarregarNoEditor, onSalvoDireto }: {
   categorias: FaqCategoria[]
   modulosExistentes: string[]
+  caminhosExistentes: OpcaoComboFaq[]
   usuario: any
   onClose: () => void
   onCarregarNoEditor: (dados: FaqHtmlParsed) => void
@@ -1610,6 +2161,99 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
   const [processando, setProcessando] = useState(false)
   const [statusProgresso, setStatusProgresso] = useState<string | null>(null)
   const [progressoPorcentagem, setProgressoPorcentagem] = useState(0)
+  const [confirmacaoPendente, setConfirmacaoPendente] = useState<{
+    acao: 'editor' | 'salvar'
+    novos: ItemNovoConfirmacao[]
+  } | null>(null)
+
+  const opcoesModulo = useMemo<OpcaoComboFaq[]>(
+    () => modulosExistentes.map(m => ({ valor: m })),
+    [modulosExistentes]
+  )
+
+  const opcoesSecao = useMemo<OpcaoComboFaq[]>(() => {
+    const modChave = normalizarChaveFaq(dados?.modulo || '')
+    const mapa = new Map<string, OpcaoComboFaq>()
+    categorias.forEach(c => {
+      const chave = `${normalizarChaveFaq(c.nome)}::${normalizarChaveFaq(c.modulo || '')}`
+      if (!mapa.has(chave)) {
+        mapa.set(chave, {
+          valor: c.nome,
+          detalhe: c.modulo ? `Módulo: ${c.modulo}` : 'Sem módulo'
+        })
+      }
+    })
+    const lista = Array.from(mapa.values())
+    if (!modChave) return lista.sort((a, b) => a.valor.localeCompare(b.valor))
+    return lista.sort((a, b) => {
+      const aMatch = normalizarChaveFaq(a.detalhe || '').includes(modChave) ? 0 : 1
+      const bMatch = normalizarChaveFaq(b.detalhe || '').includes(modChave) ? 0 : 1
+      if (aMatch !== bMatch) return aMatch - bMatch
+      return a.valor.localeCompare(b.valor)
+    })
+  }, [categorias, dados?.modulo])
+
+  // Coleta itens novos nos 3 campos (Módulo, Seção e Caminho) para confirmar com o usuário
+  const detectarNovosCampos = (d: FaqHtmlParsed): ItemNovoConfirmacao[] => {
+    const novos: ItemNovoConfirmacao[] = []
+    const modTrim = (d.modulo || '').trim()
+    const catTrim = (d.categoria || '').trim()
+    const cmTrim = (d.caminhoMenu || '').trim()
+
+    if (modTrim && !encontrarMatchExatoFaq(modTrim, opcoesModulo)) {
+      novos.push({
+        campoKey: 'modulo',
+        campoLabel: 'Módulo',
+        valor: modTrim,
+        sugestao: encontrarSemelhanteFaq(modTrim, opcoesModulo)
+      })
+    }
+
+    if (catTrim) {
+      const catExiste = categorias.some(c =>
+        normalizarChaveFaq(c.nome) === normalizarChaveFaq(catTrim) &&
+        (!modTrim || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(modTrim))
+      )
+      if (!catExiste) {
+        novos.push({
+          campoKey: 'categoria',
+          campoLabel: 'Seção (Categoria)',
+          valor: catTrim,
+          sugestao: encontrarSemelhanteFaq(catTrim, opcoesSecao)
+        })
+      }
+    }
+
+    if (cmTrim && !encontrarMatchExatoFaq(cmTrim, caminhosExistentes)) {
+      novos.push({
+        campoKey: 'caminhoMenu',
+        campoLabel: 'Caminho (Menu Breadcrumb)',
+        valor: cmTrim,
+        sugestao: encontrarSemelhanteFaq(cmTrim, caminhosExistentes)
+      })
+    }
+
+    return novos
+  }
+
+  // Padroniza a grafia dos campos que já existem (evita duplicatas por maiúsculas/acentos)
+  const normalizarDadosCanonicos = (d: FaqHtmlParsed): FaqHtmlParsed => {
+    const modMatch = encontrarMatchExatoFaq(d.modulo || '', opcoesModulo)
+    const modFinal = modMatch ? modMatch.valor : (d.modulo || '').trim()
+    const catMatch = categorias.find(c =>
+      normalizarChaveFaq(c.nome) === normalizarChaveFaq(d.categoria || '') &&
+      (!modFinal || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(modFinal))
+    )
+    const catFinal = catMatch ? catMatch.nome : (d.categoria || '').trim()
+    const cmMatch = encontrarMatchExatoFaq(d.caminhoMenu || '', caminhosExistentes)
+    const cmFinal = cmMatch ? cmMatch.valor : (d.caminhoMenu || '').trim()
+    return {
+      ...d,
+      modulo: modFinal,
+      categoria: catFinal,
+      caminhoMenu: cmFinal
+    }
+  }
 
   // Faz o parse do HTML
   const processarTexto = (raw: string) => {
@@ -1679,16 +2323,13 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
   }
 
   // 1. Carregar no Editor
-  const handleCarregarNoEditor = async () => {
-    if (!dados || !dados.titulo) {
-      alert('Informe o título do procedimento.')
-      return
-    }
+  const executarCarregarNoEditor = async (dadosAlvo: FaqHtmlParsed) => {
+    const canonicos = normalizarDadosCanonicos(dadosAlvo)
     setProcessando(true)
     try {
-      const passosComUrls = await uploadImagensBase64(dados.passos)
+      const passosComUrls = await uploadImagensBase64(canonicos.passos)
       onCarregarNoEditor({
-        ...dados,
+        ...canonicos,
         passos: passosComUrls.map(p => ({ texto: p.texto, imagem_url: p.imagem_url, isBase64: false }))
       })
     } catch (e: any) {
@@ -1699,31 +2340,41 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
     }
   }
 
-  // 2. Importar e Salvar Direto
-  const handleSalvarDireto = async () => {
+  const handleCarregarNoEditor = async () => {
     if (!dados || !dados.titulo) {
       alert('Informe o título do procedimento.')
       return
     }
+    const novos = detectarNovosCampos(dados)
+    if (novos.length > 0) {
+      setConfirmacaoPendente({ acao: 'editor', novos })
+      return
+    }
+    await executarCarregarNoEditor(dados)
+  }
+
+  // 2. Importar e Salvar Direto
+  const executarSalvarDireto = async (dadosAlvo: FaqHtmlParsed) => {
+    const canonicos = normalizarDadosCanonicos(dadosAlvo)
     setProcessando(true)
     try {
       // 1. Upload de imagens
-      const passosComUrls = await uploadImagensBase64(dados.passos)
+      const passosComUrls = await uploadImagensBase64(canonicos.passos)
 
       // 2. Resolver ou criar categoria
       setStatusProgresso('Verificando seção no banco…')
       let catId = ''
       const existente = categorias.find(c =>
-        c.nome.toLowerCase() === (dados.categoria || '').trim().toLowerCase() &&
-        (!dados.modulo || (c.modulo || '').toLowerCase() === dados.modulo.trim().toLowerCase())
+        normalizarChaveFaq(c.nome) === normalizarChaveFaq(canonicos.categoria || '') &&
+        (!canonicos.modulo || normalizarChaveFaq(c.modulo || '') === normalizarChaveFaq(canonicos.modulo))
       )
 
       if (existente) {
         catId = existente.id
       } else {
         const novaCat = await api.createFaqCategoria({
-          nome: dados.categoria.trim() || 'Geral',
-          modulo: dados.modulo.trim() || null,
+          nome: canonicos.categoria.trim() || 'Geral',
+          modulo: canonicos.modulo.trim() || null,
           ordem: categorias.length + 1
         })
         catId = novaCat.id
@@ -1733,9 +2384,9 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
       setStatusProgresso('Criando procedimento…')
       const novoProc = await api.createFaqProcedimento({
         categoria_id: catId,
-        titulo: dados.titulo.trim(),
-        descricao: dados.descricao || null,
-        caminho_menu: dados.caminhoMenu || null,
+        titulo: canonicos.titulo.trim(),
+        descricao: canonicos.descricao || null,
+        caminho_menu: canonicos.caminhoMenu || null,
         criado_por_id: usuario?.id || null,
         criado_por_nome: usuario?.nome || usuario?.login || null
       })
@@ -1751,6 +2402,19 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
       setProcessando(false)
       setStatusProgresso(null)
     }
+  }
+
+  const handleSalvarDireto = async () => {
+    if (!dados || !dados.titulo) {
+      alert('Informe o título do procedimento.')
+      return
+    }
+    const novos = detectarNovosCampos(dados)
+    if (novos.length > 0) {
+      setConfirmacaoPendente({ acao: 'salvar', novos })
+      return
+    }
+    await executarSalvarDireto(dados)
   }
 
   const base64Count = useMemo(
@@ -1933,37 +2597,37 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Módulo</label>
-                  <input
-                    value={dados.modulo}
-                    onChange={e => setDados(prev => prev ? { ...prev, modulo: e.target.value } : null)}
-                    list="faq-modulos-import-list"
-                    placeholder="Ex: Shopee, Operação"
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-sm text-slate-800 focus:border-brand-500 focus:outline-none"
-                  />
-                  <datalist id="faq-modulos-import-list">
-                    {modulosExistentes.map(m => <option key={m} value={m} />)}
-                  </datalist>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Seção (Categoria)</label>
-                  <input
-                    value={dados.categoria}
-                    onChange={e => setDados(prev => prev ? { ...prev, categoria: e.target.value } : null)}
-                    placeholder="Ex: Faturamento, Cadastros"
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-sm text-slate-800 focus:border-brand-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 mb-1">Caminho (Menu Breadcrumb)</label>
-                  <input
-                    value={dados.caminhoMenu}
-                    onChange={e => setDados(prev => prev ? { ...prev, caminhoMenu: e.target.value } : null)}
-                    placeholder="Ex: Módulo Shopee › Faturamento"
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-sm text-slate-800 focus:border-brand-500 focus:outline-none"
-                  />
-                </div>
+                <ComboCampoExistente
+                  label="Módulo"
+                  value={dados.modulo}
+                  onChange={v => setDados(prev => prev ? { ...prev, modulo: v } : null)}
+                  opcoes={opcoesModulo}
+                  placeholder="Selecione ou digite novo…"
+                />
+                <ComboCampoExistente
+                  label="Seção (Categoria)"
+                  value={dados.categoria}
+                  onChange={v => setDados(prev => prev ? { ...prev, categoria: v } : null)}
+                  opcoes={opcoesSecao}
+                  placeholder="Selecione ou digite nova…"
+                  onSelectOpcao={op => {
+                    // Se selecionou uma seção já vinculada a um módulo e Módulo está vazio, preenche automaticamente
+                    const cat = categorias.find(c =>
+                      normalizarChaveFaq(c.nome) === normalizarChaveFaq(op.valor) &&
+                      (!op.detalhe || op.detalhe === `Módulo: ${c.modulo || ''}` || !c.modulo)
+                    )
+                    if (cat?.modulo && !dados.modulo.trim()) {
+                      setDados(prev => prev ? { ...prev, categoria: cat.nome, modulo: cat.modulo || prev.modulo } : null)
+                    }
+                  }}
+                />
+                <ComboCampoExistente
+                  label="Caminho (Menu Breadcrumb)"
+                  value={dados.caminhoMenu}
+                  onChange={v => setDados(prev => prev ? { ...prev, caminhoMenu: v } : null)}
+                  opcoes={caminhosExistentes}
+                  placeholder="Selecione ou digite novo…"
+                />
               </div>
 
               {/* Lista dos passos detectados */}
@@ -2041,6 +2705,27 @@ function ImportarHtmlModal({ categorias, modulosExistentes, usuario, onClose, on
           </div>
         </div>
       </div>
+
+      {confirmacaoPendente && dados && (
+        <ConfirmarNovosValoresModal
+          novos={confirmacaoPendente.novos}
+          onCancelar={() => setConfirmacaoPendente(null)}
+          onAplicarSugestao={(campoKey, valorSugerido) => {
+            setDados(prev => prev ? { ...prev, [campoKey]: valorSugerido } : null)
+            setConfirmacaoPendente(prev => {
+              if (!prev) return null
+              const restantes = prev.novos.filter(i => i.campoKey !== campoKey)
+              return restantes.length > 0 ? { ...prev, novos: restantes } : null
+            })
+          }}
+          onConfirmar={() => {
+            const acao = confirmacaoPendente.acao
+            setConfirmacaoPendente(null)
+            if (acao === 'editor') executarCarregarNoEditor(dados)
+            else executarSalvarDireto(dados)
+          }}
+        />
+      )}
     </div>
   )
 }
