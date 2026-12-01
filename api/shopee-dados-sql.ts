@@ -9,16 +9,77 @@ const SQL_CONFIG: sql.config = {
   server: process.env.SQL_SERVER_HOST || '56.126.50.39',
   port: Number(process.env.SQL_SERVER_PORT) || 39533,
   database: process.env.SQL_SERVER_DATABASE || 'dbSuporte',
+  pool: {
+    max: 5,
+    min: 0,
+    idleTimeoutMillis: 30000
+  },
   options: {
     encrypt: true,
     trustServerCertificate: true,
-    connectTimeout: 15000,
-    requestTimeout: 25000
+    connectTimeout: 8000,
+    requestTimeout: 20000
   }
 }
 
+let cachedPool: sql.ConnectionPool | null = null
+
+async function getPool(): Promise<sql.ConnectionPool> {
+  if (cachedPool && cachedPool.connected) return cachedPool
+  const poolInstance = new sql.ConnectionPool(SQL_CONFIG)
+  poolInstance.on('error', () => { cachedPool = null })
+  cachedPool = await poolInstance.connect()
+  return cachedPool
+}
+
+async function fetchAllDab(url: string): Promise<any[]> {
+  let rows: any[] = []
+  let next: string | null = url
+  while (next) {
+    const r = await fetch(next)
+    if (!r.ok) throw new Error(`DAB HTTP ${r.status}`)
+    const j: any = await r.json()
+    if (Array.isArray(j.value)) rows = rows.concat(j.value)
+    next = j.nextLink || null
+  }
+  return rows
+}
+
+function normalizarClientes(raw: any[]) {
+  return (raw || []).map((c: any) => {
+    let processos = c.processos_shopee
+    if (typeof processos === 'string') {
+      try { processos = JSON.parse(processos) } catch { processos = [] }
+    }
+    return {
+      ...c,
+      id: c.id ? String(c.id).toLowerCase() : c.id,
+      processos_shopee: Array.isArray(processos) ? processos : []
+    }
+  })
+}
+
+function normalizarBases(raw: any[]) {
+  return (raw || []).map((b: any) => ({
+    ...b,
+    id: b.id ? String(b.id).toLowerCase() : b.id,
+    cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
+  }))
+}
+
+function normalizarProcessamentos(raw: any[]) {
+  return (raw || []).map((p: any) => ({
+    ...p,
+    id: p.id ? String(p.id).toLowerCase() : p.id,
+    transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id,
+    data_inicio: p.data_inicio ? new Date(p.data_inicio).toISOString() : null,
+    data_fim: p.data_fim ? new Date(p.data_fim).toISOString() : null,
+    created_at: p.created_at ? new Date(p.created_at).toISOString() : null,
+    updated_at: p.updated_at ? new Date(p.updated_at).toISOString() : null
+  }))
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // CORS
   res.setHeader('Access-Control-Allow-Credentials', 'true')
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST')
@@ -32,15 +93,43 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return
   }
 
-  let pool: sql.ConnectionPool | null = null
+  const { quinzena, mes, ano } = req.query
 
+  // 1. Se DAB_URL estiver configurada no ambiente, consulta o DAB (SQL Server)
+  const dabUrl = (process.env.DAB_URL || '').replace(/\/+$/, '')
+  if (dabUrl) {
+    try {
+      const filtroProc = quinzena && mes && ano
+        ? `&$filter=${encodeURIComponent(`quinzena eq ${Number(quinzena)} and mes eq ${Number(mes)} and ano eq ${Number(ano)}`)}`
+        : ''
+      const [rawProc, rawCli, rawBases] = await Promise.all([
+        fetchAllDab(`${dabUrl}/api/shopee_processamentos?$first=500${filtroProc}`),
+        fetchAllDab(`${dabUrl}/api/clientes?$select=id,nome_empresa,tipo,processos_shopee&$filter=${encodeURIComponent("tipo eq 'SHOPEE'")}&$first=500`),
+        fetchAllDab(`${dabUrl}/api/bases?$select=id,nome_base,cliente_id&$first=500`)
+      ])
+      const clientes = normalizarClientes(rawCli)
+      const bases = normalizarBases(rawBases)
+      const processamentos = normalizarProcessamentos(rawProc)
+      res.status(200).json({
+        ok: true,
+        fonte: 'SQL Server (DAB)',
+        totalProcessamentos: processamentos.length,
+        totalClientes: clientes.length,
+        totalBases: bases.length,
+        processamentos,
+        clientes,
+        bases
+      })
+      return
+    } catch (dabErr: any) {
+      console.warn('Erro ao consultar DAB_URL, tentando conexão direta SQL Server:', dabErr?.message)
+    }
+  }
+
+  // 2. Conexão direta 100% SQL Server (dbSuporte) — SEM fallback para Supabase
   try {
-    const poolInstance = new sql.ConnectionPool(SQL_CONFIG)
-    pool = await poolInstance.connect()
+    const pool = await getPool()
 
-    const { quinzena, mes, ano } = req.query
-
-    // 1. Query shopee_processamentos
     let queryProc = `
       SELECT 
         id, 
@@ -83,38 +172,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       `)
     ])
 
-    // Converter processos_shopee de string JSON para array se necessário
-    const clientes = (resCli.recordset || []).map((c: any) => {
-      let processos = c.processos_shopee
-      if (typeof processos === 'string') {
-        try {
-          processos = JSON.parse(processos)
-        } catch (_) {
-          processos = []
-        }
-      }
-      return {
-        ...c,
-        id: c.id ? String(c.id).toLowerCase() : c.id,
-        processos_shopee: Array.isArray(processos) ? processos : []
-      }
-    })
-
-    const bases = (resBases.recordset || []).map((b: any) => ({
-      ...b,
-      id: b.id ? String(b.id).toLowerCase() : b.id,
-      cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
-    }))
-
-    const processamentos = (resProc.recordset || []).map((p: any) => ({
-      ...p,
-      id: p.id ? String(p.id).toLowerCase() : p.id,
-      transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id,
-      data_inicio: p.data_inicio ? new Date(p.data_inicio).toISOString() : null,
-      data_fim: p.data_fim ? new Date(p.data_fim).toISOString() : null,
-      created_at: p.created_at ? new Date(p.created_at).toISOString() : null,
-      updated_at: p.updated_at ? new Date(p.updated_at).toISOString() : null
-    }))
+    const clientes = normalizarClientes(resCli.recordset || [])
+    const bases = normalizarBases(resBases.recordset || [])
+    const processamentos = normalizarProcessamentos(resProc.recordset || [])
 
     res.status(200).json({
       ok: true,
@@ -127,66 +187,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       bases
     })
   } catch (err: any) {
-    console.warn('Erro ao conectar diretamente no SQL Server dbSuporte via Vercel (firewall AWS/IP restrito):', err.message)
-    // Fallback gracioso para Supabase na nuvem quando Vercel não possui IP liberado no firewall do SQL Server
-    try {
-      const { createClient } = await import('@supabase/supabase-js')
-      const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://dnrlcidwgkwfsivlqtba.supabase.co'
-      const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_ZCYndadkUgmhVx7FdDxdJA_KeooUPsk'
-      const supabase = createClient(supabaseUrl, supabaseKey)
-
-      const { quinzena, mes, ano } = req.query
-      let qBuilder = supabase.from('shopee_processamentos').select('*')
-      if (quinzena && mes && ano) {
-        qBuilder = qBuilder.eq('quinzena', Number(quinzena)).eq('mes', Number(mes)).eq('ano', Number(ano))
-      }
-
-      const [resProc, resCli, resBases] = await Promise.all([
-        qBuilder,
-        supabase.from('clientes').select('id, nome_empresa, tipo, processos_shopee').eq('tipo', 'SHOPEE'),
-        supabase.from('bases').select('id, nome_base, cliente_id')
-      ])
-
-      const clientes = (resCli.data || []).map((c: any) => ({
-        ...c,
-        id: c.id ? String(c.id).toLowerCase() : c.id,
-        processos_shopee: Array.isArray(c.processos_shopee) ? c.processos_shopee : []
-      }))
-
-      const bases = (resBases.data || []).map((b: any) => ({
-        ...b,
-        id: b.id ? String(b.id).toLowerCase() : b.id,
-        cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
-      }))
-
-      const processamentos = (resProc.data || []).map((p: any) => ({
-        ...p,
-        id: p.id ? String(p.id).toLowerCase() : p.id,
-        transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id
-      }))
-
-      res.status(200).json({
-        ok: true,
-        fonte: 'Supabase (Sincronizado)',
-        totalProcessamentos: processamentos.length,
-        totalClientes: clientes.length,
-        totalBases: bases.length,
-        processamentos,
-        clientes,
-        bases
-      })
-    } catch (fallbackErr: any) {
-      console.error('Erro no fallback do Supabase:', fallbackErr)
-      res.status(500).json({
-        ok: false,
-        erro: fallbackErr.message || 'Erro ao consultar base de dados'
-      })
-    }
-  } finally {
-    if (pool) {
-      try {
-        await pool.close()
-      } catch (_) {}
-    }
+    cachedPool = null
+    console.error('Erro ao consultar SQL Server dbSuporte para Processamento Shopee:', err?.message)
+    res.status(503).json({
+      ok: false,
+      fonte: 'SQL Server (dbSuporte)',
+      erro: `Não foi possível conectar ao SQL Server (dbSuporte): ${err?.message || 'Erro desconhecido'}`
+    })
   }
 }

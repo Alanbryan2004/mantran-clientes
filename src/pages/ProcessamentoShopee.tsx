@@ -14,7 +14,6 @@ import {
   Calendar,
   Database
 } from 'lucide-react'
-import { supabase } from '../lib/supabase'
 import { isAdminUser } from '../lib/auth'
 import * as XLSX from 'xlsx'
 import { jsPDF } from 'jspdf'
@@ -171,76 +170,133 @@ export function ProcessamentoShopee({
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isSyncingSqlServer, setIsSyncingSqlServer] = useState(false)
-  const [fonteConexao, setFonteConexao] = useState<'SQL_SERVER' | 'SUPABASE'>('SQL_SERVER')
+  const [fonteConexao, setFonteConexao] = useState<'SQL_DAB' | 'SQL_SERVER' | 'ERRO'>('SQL_SERVER')
+  const [erroSql, setErroSql] = useState<string | null>(null)
   const [syncFeedback, setSyncFeedback] = useState<{ tipo: 'sucesso' | 'erro', texto: string } | null>(null)
   const isAdmin = isAdminUser()
   const [ultimaSincronizacao, setUltimaSincronizacao] = useState<string>(() =>
     new Date().toLocaleTimeString('pt-BR')
   )
 
+  const consultarViaDab = async (q: string, m: string, a: string) => {
+    const dabBase = ((import.meta as any).env?.VITE_DAB_URL || 'http://172.31.22.95:5000').replace(/\/+$/, '')
+    // Se a página estiver em HTTPS e o DAB for HTTP puro (não-localhost), evita tentativa bloqueada por Mixed Content
+    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && dabBase.startsWith('http://')) {
+      return null
+    }
+    const fetchAllDab = async (url: string): Promise<any[]> => {
+      let rows: any[] = []
+      let next: string | null = url
+      while (next) {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 4000)
+        const r: Response = await fetch(next, { signal: ctrl.signal })
+        clearTimeout(tid)
+        if (!r.ok) throw new Error(`DAB HTTP ${r.status}`)
+        const j: any = await r.json()
+        if (Array.isArray(j.value)) rows = rows.concat(j.value)
+        next = j.nextLink || null
+      }
+      return rows
+    }
+
+    const filtroProc = encodeURIComponent(`quinzena eq ${Number(q)} and mes eq ${Number(m)} and ano eq ${Number(a)}`)
+    const filtroCli = encodeURIComponent("tipo eq 'SHOPEE'")
+    const [rawProc, rawCli, rawBases] = await Promise.all([
+      fetchAllDab(`${dabBase}/api/shopee_processamentos?$filter=${filtroProc}&$first=500`),
+      fetchAllDab(`${dabBase}/api/clientes?$select=id,nome_empresa,tipo,processos_shopee&$filter=${filtroCli}&$first=500`),
+      fetchAllDab(`${dabBase}/api/bases?$select=id,nome_base,cliente_id&$first=500`)
+    ])
+
+    const clientes = rawCli.map((c: any) => {
+      let processos = c.processos_shopee
+      if (typeof processos === 'string') {
+        try { processos = JSON.parse(processos) } catch { processos = [] }
+      }
+      return {
+        ...c,
+        id: c.id ? String(c.id).toLowerCase() : c.id,
+        processos_shopee: Array.isArray(processos) ? processos : []
+      }
+    })
+    const basesNorm = rawBases.map((b: any) => ({
+      ...b,
+      id: b.id ? String(b.id).toLowerCase() : b.id,
+      cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
+    }))
+    const processamentos = rawProc.map((p: any) => ({
+      ...p,
+      id: p.id ? String(p.id).toLowerCase() : p.id,
+      transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id
+    }))
+
+    return { ok: true, fonte: 'SQL Server (DAB)', clientes, bases: basesNorm, processamentos }
+  }
+
   const carregarDados = useCallback(async (q = quinzena, m = mes, a = ano, showLoader = false) => {
     if (showLoader) setIsRefreshing(true)
+    setErroSql(null)
+    let ultimoErro = ''
+
     try {
-      // 1. Tentar serviço direto SQL Server (127.0.0.1:3333) se disponível
-      let data: any = null
+      // 1. Tentar DAB (SQL Server da rede Mantran — 172.31.22.95:5000 ou VITE_DAB_URL)
+      try {
+        const dabData = await consultarViaDab(q, m, a)
+        if (dabData?.ok) {
+          setClientesShopee(dabData.clientes)
+          setBases(dabData.bases)
+          setProcessamentosDB(dabData.processamentos)
+          setFonteConexao('SQL_DAB')
+          setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+          return
+        }
+      } catch (e: any) {
+        ultimoErro = e?.message || ultimoErro
+      }
+
+      // 2. Tentar serviço local direto SQL Server (127.0.0.1:3333 — funciona inclusive via HTTPS)
       try {
         const ctrl = new AbortController()
-        const tid = setTimeout(() => ctrl.abort(), 2500)
+        const tid = setTimeout(() => ctrl.abort(), 3000)
         const resLocal = await fetch(`http://127.0.0.1:3333/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`, { signal: ctrl.signal })
         clearTimeout(tid)
         if (resLocal.ok) {
-          data = await resLocal.json()
+          const dataLocal = await resLocal.json()
+          if (dataLocal?.ok) {
+            if (Array.isArray(dataLocal.clientes)) setClientesShopee(dataLocal.clientes)
+            if (Array.isArray(dataLocal.bases)) setBases(dataLocal.bases)
+            setProcessamentosDB(dataLocal.processamentos || [])
+            setFonteConexao('SQL_SERVER')
+            setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+            return
+          }
         }
-      } catch (_) {}
-
-      // 2. Se local não respondeu, consultar rota /api/shopee-dados-sql
-      if (!data || !data.ok) {
-        const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`)
-        if (res.ok) {
-          data = await res.json()
-        }
+      } catch (e: any) {
+        ultimoErro = e?.message || ultimoErro
       }
 
-      if (data && data.ok) {
-        if (Array.isArray(data.clientes) && data.clientes.length > 0) {
-          setClientesShopee(data.clientes)
-        }
-        if (Array.isArray(data.bases) && data.bases.length > 0) {
-          setBases(data.bases)
-        }
-        setProcessamentosDB(data.processamentos || [])
-        setFonteConexao('SQL_SERVER')
-        setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-        return
-      }
-      throw new Error('Falha ao obter dados do SQL Server')
-    } catch (errSql) {
-      console.warn('SQL Server dbSuporte indisponível, usando fallback Supabase:', errSql)
+      // 3. Tentar rota /api/shopee-dados-sql (Vercel Serverless -> 100% SQL Server, sem Supabase)
       try {
-        const [resClientes, resBases, resProc] = await Promise.all([
-          supabase
-            .from('clientes')
-            .select('id, nome_empresa, tipo, processos_shopee')
-            .eq('tipo', 'SHOPEE'),
-          supabase
-            .from('bases')
-            .select('id, nome_base, cliente_id'),
-          supabase
-            .from('shopee_processamentos')
-            .select('*')
-            .eq('quinzena', Number(q))
-            .eq('mes', Number(m))
-            .eq('ano', Number(a))
-        ])
-
-        if (resClientes.data) setClientesShopee(resClientes.data)
-        if (resBases.data) setBases(resBases.data)
-        if (resProc.data) setProcessamentosDB(resProc.data as ShopeeProcessamentoDB[])
-        setFonteConexao('SUPABASE')
-        setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-      } catch (errSupabase) {
-        console.error('Erro ao carregar dados:', errSupabase)
+        const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`)
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok) {
+          if (Array.isArray(data.clientes)) setClientesShopee(data.clientes)
+          if (Array.isArray(data.bases)) setBases(data.bases)
+          setProcessamentosDB(data.processamentos || [])
+          setFonteConexao(String(data.fonte || '').includes('DAB') ? 'SQL_DAB' : 'SQL_SERVER')
+          setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
+          return
+        }
+        if (data?.erro) ultimoErro = data.erro
+      } catch (e: any) {
+        ultimoErro = e?.message || ultimoErro
       }
+
+      throw new Error(ultimoErro || 'Não foi possível conectar ao SQL Server (dbSuporte).')
+    } catch (errSql: any) {
+      console.error('Erro ao carregar Processamento Shopee do SQL Server:', errSql)
+      setFonteConexao('ERRO')
+      setErroSql(errSql?.message || 'Não foi possível conectar ao SQL Server (dbSuporte).')
     } finally {
       if (showLoader) setIsRefreshing(false)
     }
@@ -613,16 +669,22 @@ export function ProcessamentoShopee({
                 </span>
                 <span className={clsx(
                   "text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full border flex items-center gap-1.5 shadow-sm",
-                  fonteConexao === 'SQL_SERVER'
+                  fonteConexao !== 'ERRO'
                     ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                    : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                    : "bg-red-500/10 text-red-400 border-red-500/30"
                 )}>
                   <span className={clsx(
                     "w-1.5 h-1.5 rounded-full",
-                    fonteConexao === 'SQL_SERVER' ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                    fonteConexao !== 'ERRO' ? "bg-emerald-400 animate-pulse" : "bg-red-400"
                   )} />
                   <Database className="w-3 h-3" />
-                  <span>{fonteConexao === 'SQL_SERVER' ? '100% SQL Server' : 'Supabase (Fallback)'}</span>
+                  <span>
+                    {fonteConexao === 'SQL_DAB'
+                      ? '100% SQL Server (DAB)'
+                      : fonteConexao === 'SQL_SERVER'
+                        ? '100% SQL Server'
+                        : 'SQL Server Indisponível'}
+                  </span>
                 </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-400 leading-tight">
@@ -1115,12 +1177,23 @@ export function ProcessamentoShopee({
         <div className="p-3 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0 flex-wrap gap-2">
           <span>Exibindo <strong>{filteredItems.length}</strong> de <strong>{dadosProcessamento.length}</strong> processos da {quinzena}ª Quinzena</span>
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            {erroSql && (
+              <span className="text-red-400 font-medium truncate max-w-xs" title={erroSql}>
+                {erroSql}
+              </span>
+            )}
             <span className="flex items-center gap-1.5">
               <span className={clsx(
                 "inline-block w-2 h-2 rounded-full",
-                fonteConexao === 'SQL_SERVER' ? "bg-emerald-400 shadow-[0_0_6px_#10b981]" : "bg-amber-400"
+                fonteConexao !== 'ERRO' ? "bg-emerald-400 shadow-[0_0_6px_#10b981]" : "bg-red-400"
               )} />
-              <strong className="text-slate-300 font-semibold">{fonteConexao === 'SQL_SERVER' ? 'SQL Server (dbSuporte)' : 'Supabase (Fallback)'}</strong>
+              <strong className="text-slate-300 font-semibold">
+                {fonteConexao === 'SQL_DAB'
+                  ? 'SQL Server (DAB • dbSuporte)'
+                  : fonteConexao === 'SQL_SERVER'
+                    ? 'SQL Server (dbSuporte)'
+                    : 'SQL Server Indisponível'}
+              </strong>
             </span>
             <span className="text-slate-600">•</span>
             <span>Última atualização: {ultimaSincronizacao}</span>

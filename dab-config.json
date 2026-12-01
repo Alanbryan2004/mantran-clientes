@@ -36,7 +36,10 @@
     },
     "telemetry": {
       "open-telemetry": {
-        "enabled": false
+        "enabled": true,
+        "endpoint": "@env('OTEL_EXPORTER_OTLP_ENDPOINT')",
+        "headers": "@env('OTEL_EXPORTER_OTLP_HEADERS')",
+        "service-name": "@env('OTEL_SERVICE_NAME')"
       }
     }
   },
@@ -664,7 +667,39 @@
             }
           ]
         }
-      ]
+      ],
+      "relationships": {
+        "mensagens": {
+          "cardinality": "many",
+          "target.entity": "ticket_mensagens",
+          "source.fields": [
+            "id"
+          ],
+          "target.fields": [
+            "ticket_id"
+          ]
+        },
+        "anexos": {
+          "cardinality": "many",
+          "target.entity": "ticket_anexos",
+          "source.fields": [
+            "id"
+          ],
+          "target.fields": [
+            "ticket_id"
+          ]
+        },
+        "historico": {
+          "cardinality": "many",
+          "target.entity": "ticket_historico",
+          "source.fields": [
+            "id"
+          ],
+          "target.fields": [
+            "ticket_id"
+          ]
+        }
+      }
     },
     "ticket_mensagens": {
       "source": {
@@ -1262,7 +1297,19 @@
             }
           ]
         }
-      ]
+      ],
+      "relationships": {
+        "procedimentos": {
+          "cardinality": "many",
+          "target.entity": "faq_procedimentos",
+          "source.fields": [
+            "id"
+          ],
+          "target.fields": [
+            "categoria_id"
+          ]
+        }
+      }
     },
     "faq_procedimentos": {
       "source": {
@@ -1288,7 +1335,19 @@
             }
           ]
         }
-      ]
+      ],
+      "relationships": {
+        "passos": {
+          "cardinality": "many",
+          "target.entity": "faq_passos",
+          "source.fields": [
+            "id"
+          ],
+          "target.fields": [
+            "procedimento_id"
+          ]
+        }
+      }
     },
     "faq_passos": {
       "source": {
