@@ -242,24 +242,31 @@ export function ProcessamentoShopee({
     return () => { ativo = false }
   }, [quinzena, mes, ano, carregarDados])
 
-  // Atualização em tempo real (Realtime) + fallback periódico a cada 20s
+  // Atualização em tempo real (Realtime com debounce de 3s para evitar tempestade de requisições) + polling leve a cada 60s
   useEffect(() => {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    const agendarRecarga = () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => {
+        carregarDados(quinzena, mes, ano, false)
+      }, 3000)
+    }
+
     const channel = supabase
       .channel(`shopee_proc_${quinzena}_${mes}_${ano}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'shopee_processamentos' },
-        () => {
-          carregarDados(quinzena, mes, ano, false)
-        }
+        agendarRecarga
       )
       .subscribe()
 
     const interval = setInterval(() => {
       carregarDados(quinzena, mes, ano, false)
-    }, 20000)
+    }, 60000)
 
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
       supabase.removeChannel(channel)
       clearInterval(interval)
     }
