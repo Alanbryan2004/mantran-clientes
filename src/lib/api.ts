@@ -4418,17 +4418,40 @@ export const api = {
 
   // --- Tickets (Chamados de Suporte) ---
   async getTickets(): Promise<Ticket[]> {
+    const lerDataImplantacaoLocal = (): Record<string, string | null> => {
+      try {
+        const raw = typeof window !== 'undefined' ? localStorage.getItem('@Mantran:ticket_data_implantacao') : null
+        return raw ? JSON.parse(raw) : {}
+      } catch {
+        return {}
+      }
+    }
+
     const sqlData = await this._fetchTicketsSql('getTickets')
     if (Array.isArray(sqlData?.tickets)) {
       return sqlData.tickets
     }
-    const { data, error } = await supabase
+    const baseCols = 'id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone, prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id, agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id, fechado_por_id, fechado_por_nome, created_at, updated_at'
+    let { data, error } = await supabase
       .from('tickets')
-      .select('id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone, prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id, agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id, fechado_por_id, fechado_por_nome, created_at, updated_at')
+      .select(`${baseCols}, data_implantacao`)
       .order('created_at', { ascending: false })
 
+    if (error && /data_implantacao/i.test(error.message || '')) {
+      const retry = await supabase
+        .from('tickets')
+        .select(baseCols)
+        .order('created_at', { ascending: false })
+      data = retry.data as any
+      error = retry.error
+    }
+
     if (error) throw error
-    return (data || []) as Ticket[]
+    const localMap = lerDataImplantacaoLocal()
+    return ((data || []) as Ticket[]).map(t => ({
+      ...t,
+      data_implantacao: t.data_implantacao !== undefined ? t.data_implantacao : (localMap[t.id] ?? null)
+    }))
   },
 
   async getTicketById(id: string): Promise<Ticket & { mensagens: TicketMensagem[]; anexos: TicketAnexo[] }> {
@@ -4444,7 +4467,15 @@ export const api = {
     if (e1) throw e1
     if (e2) throw e2
     if (e3) throw e3
-    return { ...(ticket as Ticket), mensagens: mensagens || [], anexos: anexos || [] }
+    let dataImpl = (ticket as Ticket)?.data_implantacao
+    if (dataImpl === undefined) {
+      try {
+        const raw = typeof window !== 'undefined' ? localStorage.getItem('@Mantran:ticket_data_implantacao') : null
+        const map = raw ? JSON.parse(raw) : {}
+        if (id in map) dataImpl = map[id]
+      } catch {}
+    }
+    return { ...(ticket as Ticket), data_implantacao: dataImpl ?? null, mensagens: mensagens || [], anexos: anexos || [] }
   },
 
   async createTicket(payload: Partial<Ticket>): Promise<Ticket> {
@@ -4514,6 +4545,17 @@ export const api = {
   },
 
   async updateTicket(id: string, updates: Partial<Ticket>): Promise<boolean> {
+    if (updates.data_implantacao !== undefined) {
+      try {
+        if (typeof window !== 'undefined') {
+          const raw = localStorage.getItem('@Mantran:ticket_data_implantacao')
+          const map = raw ? JSON.parse(raw) : {}
+          map[id] = updates.data_implantacao || null
+          localStorage.setItem('@Mantran:ticket_data_implantacao', JSON.stringify(map))
+        }
+      } catch {}
+    }
+
     const sqlRes = await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
     const supaPromise = supabase
       .from('tickets')
@@ -4527,6 +4569,18 @@ export const api = {
     }
 
     const { error } = await supaPromise
+    if (error && /data_implantacao/i.test(error.message || '')) {
+      // Coluna data_implantacao ainda não criada no Supabase: salva os demais campos e mantém fallback local
+      const { data_implantacao: _ign, ...resto } = updates
+      if (Object.keys(resto).length > 0) {
+        const { error: errResto } = await supabase
+          .from('tickets')
+          .update({ ...resto, updated_at: new Date().toISOString() })
+          .eq('id', id)
+        if (errResto) throw errResto
+      }
+      return true
+    }
     if (error) throw error
     return true
   },
@@ -7010,6 +7064,7 @@ export interface Ticket {
   fechado_at?: string | null
   fechado_por_id?: string | null
   fechado_por_nome?: string | null
+  data_implantacao?: string | null
 }
 
 export interface TicketHistorico {

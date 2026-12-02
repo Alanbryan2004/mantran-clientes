@@ -7773,6 +7773,24 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
               </div>
 
               <div>
+                <label className={labelLight}>Departamento</label>
+                <select value={ticket.departamento_id || ''} onChange={e => atualizarPropriedade({ departamento_id: e.target.value || null })} className={inputLight}>
+                  <option value="">--</option>
+                  {cadastros.departamentos.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label className={labelLight}>Data de Implantação</label>
+                <input
+                  type="date"
+                  value={ticket.data_implantacao ? String(ticket.data_implantacao).slice(0, 10) : ''}
+                  onChange={e => atualizarPropriedade({ data_implantacao: e.target.value || null })}
+                  className={inputLight}
+                />
+              </div>
+
+              <div>
                 <label className={labelLight}>Classificação Cliente</label>
                 {(() => {
                   // Derivada automaticamente (igual à lista/contatos): Mantran se funcionário,
@@ -7802,14 +7820,6 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
                 <select value={ticket.grupo_id || ''} onChange={e => atualizarPropriedade({ grupo_id: e.target.value || null })} className={inputLight}>
                   <option value="">--</option>
                   {cadastros.grupos.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
-                </select>
-              </div>
-
-              <div>
-                <label className={labelLight}>Departamento</label>
-                <select value={ticket.departamento_id || ''} onChange={e => atualizarPropriedade({ departamento_id: e.target.value || null })} className={inputLight}>
-                  <option value="">--</option>
-                  {cadastros.departamentos.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
                 </select>
               </div>
 

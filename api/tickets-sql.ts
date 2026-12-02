@@ -27,7 +27,7 @@ const TICKETS_LIST_COLS = `
   id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone,
   prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id,
   agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id,
-  fechado_por_id, fechado_por_nome, created_at, updated_at
+  fechado_por_id, fechado_por_nome, data_implantacao, created_at, updated_at
 `
 
 let cachedPool: sql.ConnectionPool | null = null
@@ -486,7 +486,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const listCols = 'id, numero, titulo, cliente_id, cliente_nome, cliente_email, cliente_cc, cliente_telefone, prioridade, tipo, origem, status, tipo_id, classificacao_id, grupo_id, departamento_id, agente_id, agente_nome, tecnico_id, tecnico_nome, tags, lido, contato_id, fechado_por_id, fechado_por_nome, created_at, updated_at'
 
       if (action === 'getTickets') {
-        const { data } = await supa.from('tickets').select(listCols).order('created_at', { ascending: false })
+        let { data, error } = await supa.from('tickets').select(`${listCols}, data_implantacao`).order('created_at', { ascending: false })
+        if (error && /data_implantacao/i.test(error.message || '')) {
+          const retry = await supa.from('tickets').select(listCols).order('created_at', { ascending: false })
+          data = retry.data as any
+        }
         res.status(200).json({ ok: true, fonte: 'Supabase (Fallback)', tickets: data || [] })
         return
       }
