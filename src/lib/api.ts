@@ -4846,6 +4846,12 @@ export const api = {
     if (payload.tipo === 'resposta') ticketUpdate.primeira_resposta_at = new Date().toISOString()
     await supabase.from('tickets').update(ticketUpdate).eq('id', payload.ticket_id)
 
+    // Espelha a mensagem também no SQL Server (com o mesmo ID) para manter ambos os bancos sincronizados
+    this._fetchTicketsSql('addMensagem', {
+      method: 'POST',
+      body: { action: 'addMensagem', payload: { ...payload, id: data.id } }
+    }).catch(() => {})
+
     return data
   },
 

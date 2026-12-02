@@ -8347,10 +8347,60 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
         <ModalCustomizacoesTicket
           opcoes={cadastros.customizacoes || []}
           itensAtuais={customizacoesTicket}
+          cnpjInicial={(() => {
+            const empId = contatoDoTicket?.empresa_id || ticket.cliente_id
+            const cli = empId ? clientes.find(c => c.id === empId) : null
+            return (cli?.cnpj || '').trim()
+          })()}
           onClose={() => setModalCustomizacoesAberto(false)}
-          onSalvar={async (itensSelecionados) => {
+          onSalvar={async (itensSelecionados, cnpjInformado) => {
             await atualizarPropriedade({ customizacoes_itens: itensSelecionados })
             if (itensSelecionados.length > 0) {
+              // 1. Cria automaticamente a anotação interna no padrão "SERVIÇOS ADICIONAIS"
+              const esc = (v: string) =>
+                String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+              const telefone = telefoneDoChamado()
+              const email = ticket.cliente_email || ''
+              const linha = (rotulo: string, valor: string) => `
+                <tr>
+                  <td style="border:1px solid #cbd5e1;padding:6px 10px;background:#f8fafc;font-weight:bold;color:#334155;width:140px;vertical-align:top">${rotulo}</td>
+                  <td style="border:1px solid #cbd5e1;padding:6px 10px;color:#334155;vertical-align:top">${valor}</td>
+                </tr>`
+              const componentesHtml = itensSelecionados
+                .map(i => `${esc(i.nome)} <b>(${i.quantidade}x)</b>`)
+                .join('<br/>')
+              const tabelaHtml = `
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;font-size:13px;width:100%;max-width:640px">
+  <tr>
+    <td colspan="2" style="border:1px solid #9cc19c;background:#e2efda;padding:7px 10px;font-weight:bold;color:#2e5a2e;letter-spacing:.3px">SERVIÇOS ADICIONAIS</td>
+  </tr>
+  ${linha('Nº Ticket', `#${ticket.numero}`)}
+  ${linha('Referência', esc(ticket.titulo || ''))}
+  ${linha('Solicitação', `Compra de Componentes CNPJ ${esc((cnpjInformado || '').trim() || '____')}`)}
+  ${linha('Componentes', componentesHtml)}
+  ${linha('Contato', esc(ticket.cliente_nome || ''))}
+  ${linha('Telefone', esc(telefone || ''))}
+  ${linha('E-mail', email ? `<a href="mailto:${esc(email)}" style="color:#2563eb">${esc(email)}</a>` : '')}
+</table>`.trim()
+
+              try {
+                const novaMsg = await api.addTicketMensagem({
+                  ticket_id: ticketId,
+                  tipo: 'anotacao',
+                  conteudo: tabelaHtml,
+                  autor_id: user?.id || null,
+                  autor_nome: user?.nome || user?.login || 'Agente',
+                  autor_tipo: 'agente',
+                  novo_status: null,
+                  para: null,
+                  cc: null
+                })
+                setMensagens(prev => [...prev, novaMsg])
+              } catch (errMsg) {
+                console.error('Erro ao criar anotação interna de customizações:', errMsg)
+              }
+
+              // 2. Registra também no Histórico do ticket
               const resumo = itensSelecionados.map(i => `${i.nome} (${i.quantidade}x)`).join(', ')
               api.addTicketHistorico({
                 ticket_id: ticketId,
@@ -8373,15 +8423,18 @@ function TicketDetalhe({ ticketId, agentes, tecnicos, clientes, leoEmpresas = []
 function ModalCustomizacoesTicket({
   opcoes,
   itensAtuais,
+  cnpjInicial = '',
   onClose,
   onSalvar
 }: {
   opcoes: { id: string; nome: string }[]
   itensAtuais: TicketCustomizacaoItem[]
+  cnpjInicial?: string
   onClose: () => void
-  onSalvar: (itens: TicketCustomizacaoItem[]) => Promise<void>
+  onSalvar: (itens: TicketCustomizacaoItem[], cnpj: string) => Promise<void>
 }) {
   const [busca, setBusca] = useState('')
+  const [cnpj, setCnpj] = useState(cnpjInicial)
   const [apenasSelecionados, setApenasSelecionados] = useState(false)
   const [salvando, setSalvando] = useState(false)
   // Mapa de id -> { id, nome, quantidade }
@@ -8446,7 +8499,7 @@ function ModalCustomizacoesTicket({
     setSalvando(true)
     try {
       const arr = Array.from(selecionados.values()).sort((a, b) => a.nome.localeCompare(b.nome))
-      await onSalvar(arr)
+      await onSalvar(arr, cnpj)
     } finally {
       setSalvando(false)
     }
@@ -8485,49 +8538,63 @@ function ModalCustomizacoesTicket({
           </button>
         </div>
 
-        {/* Barra de busca e filtro */}
-        <div className="p-4 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={busca}
-              onChange={e => setBusca(e.target.value)}
-              placeholder="Buscar componente ou customização..."
-              autoFocus
-              className="w-full pl-9 pr-8 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-sm focus:outline-none focus:border-brand-500"
-            />
-            {busca && (
+        {/* Barra de busca, CNPJ e filtro */}
+        <div className="p-4 border-b border-slate-200 bg-slate-50/70 space-y-2.5 shrink-0">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={busca}
+                onChange={e => setBusca(e.target.value)}
+                placeholder="Buscar componente ou customização..."
+                autoFocus
+                className="w-full pl-9 pr-8 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-sm focus:outline-none focus:border-brand-500"
+              />
+              {busca && (
+                <button
+                  type="button"
+                  onClick={() => setBusca('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 text-xs font-bold shrink-0">
               <button
                 type="button"
-                onClick={() => setBusca('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                onClick={() => setApenasSelecionados(false)}
+                className={clsx(
+                  'px-3 py-1.5 rounded-lg transition-colors cursor-pointer',
+                  !apenasSelecionados ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                )}
               >
-                <X className="w-4 h-4" />
+                Todos ({listaCompleta.length})
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => setApenasSelecionados(true)}
+                className={clsx(
+                  'px-3 py-1.5 rounded-lg transition-colors cursor-pointer',
+                  apenasSelecionados ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                Selecionados ({totalItens})
+              </button>
+            </div>
           </div>
-          <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 text-xs font-bold shrink-0">
-            <button
-              type="button"
-              onClick={() => setApenasSelecionados(false)}
-              className={clsx(
-                'px-3 py-1.5 rounded-lg transition-colors cursor-pointer',
-                !apenasSelecionados ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              Todos ({listaCompleta.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setApenasSelecionados(true)}
-              className={clsx(
-                'px-3 py-1.5 rounded-lg transition-colors cursor-pointer',
-                apenasSelecionados ? 'bg-brand-600 text-white' : 'text-slate-600 hover:text-slate-900'
-              )}
-            >
-              Selecionados ({totalItens})
-            </button>
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">
+              CNPJ (opcional):
+            </label>
+            <input
+              type="text"
+              value={cnpj}
+              onChange={e => setCnpj(e.target.value)}
+              placeholder="00.000.000/0000-00 (usado na anotação Serviços Adicionais)"
+              className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-mono focus:outline-none focus:border-brand-500"
+            />
           </div>
         </div>
 
