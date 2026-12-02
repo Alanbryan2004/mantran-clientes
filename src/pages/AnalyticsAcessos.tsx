@@ -1878,7 +1878,7 @@ export function AnalyticsAcessos({
 
       {/* Footer informativo */}
       <div className="flex items-center justify-between text-[11px] text-slate-500 px-2">
-        <span>Dados consolidados em tempo real com base no Supabase e SQL Server.</span>
+        <span>Dados consolidados em tempo real.</span>
         <span>Última sincronização: {ultimaAtualizacao}</span>
       </div>
     </div>

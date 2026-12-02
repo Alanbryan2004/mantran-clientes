@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { 
   ShoppingBag, 
   Search, 
@@ -171,148 +171,17 @@ export function ProcessamentoShopee({
   const [loading, setLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isSyncingSqlServer, setIsSyncingSqlServer] = useState(false)
-  const [fonteConexao, setFonteConexao] = useState<'SQL_DAB' | 'SQL_SERVER' | 'SUPABASE' | 'ERRO'>('SQL_SERVER')
-  const [erroSql, setErroSql] = useState<string | null>(null)
+  const [erroCarga, setErroCarga] = useState<string | null>(null)
   const [syncFeedback, setSyncFeedback] = useState<{ tipo: 'sucesso' | 'erro', texto: string } | null>(null)
-  const localSqlOfflineUntilRef = useRef<number>(0)
-  const remoteSqlOfflineUntilRef = useRef<number>(0)
   const isAdmin = isAdminUser()
   const [ultimaSincronizacao, setUltimaSincronizacao] = useState<string>(() =>
     new Date().toLocaleTimeString('pt-BR')
   )
 
-  const consultarViaDab = async (q: string, m: string, a: string) => {
-    const dabBase = ((import.meta as any).env?.VITE_DAB_URL || 'http://172.31.22.95:5000').replace(/\/+$/, '')
-    // Se a página estiver em HTTPS e o DAB for HTTP puro (não-localhost), evita tentativa bloqueada por Mixed Content
-    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && dabBase.startsWith('http://')) {
-      return null
-    }
-    const fetchAllDab = async (url: string): Promise<any[]> => {
-      let rows: any[] = []
-      let next: string | null = url
-      while (next) {
-        const ctrl = new AbortController()
-        const tid = setTimeout(() => ctrl.abort(), 4000)
-        const r: Response = await fetch(next, { signal: ctrl.signal })
-        clearTimeout(tid)
-        if (!r.ok) throw new Error(`DAB HTTP ${r.status}`)
-        const j: any = await r.json()
-        if (Array.isArray(j.value)) rows = rows.concat(j.value)
-        next = j.nextLink || null
-      }
-      return rows
-    }
-
-    const filtroProc = encodeURIComponent(`quinzena eq ${Number(q)} and mes eq ${Number(m)} and ano eq ${Number(a)}`)
-    const filtroCli = encodeURIComponent("tipo eq 'SHOPEE'")
-    const [rawProc, rawCli, rawBases] = await Promise.all([
-      fetchAllDab(`${dabBase}/api/shopee_processamentos?$filter=${filtroProc}&$first=500`),
-      fetchAllDab(`${dabBase}/api/clientes?$select=id,nome_empresa,tipo,processos_shopee&$filter=${filtroCli}&$first=500`),
-      fetchAllDab(`${dabBase}/api/bases?$select=id,nome_base,cliente_id&$first=500`)
-    ])
-
-    const clientes = rawCli.map((c: any) => {
-      let processos = c.processos_shopee
-      if (typeof processos === 'string') {
-        try { processos = JSON.parse(processos) } catch { processos = [] }
-      }
-      return {
-        ...c,
-        id: c.id ? String(c.id).toLowerCase() : c.id,
-        processos_shopee: Array.isArray(processos) ? processos : []
-      }
-    })
-    const basesNorm = rawBases.map((b: any) => ({
-      ...b,
-      id: b.id ? String(b.id).toLowerCase() : b.id,
-      cliente_id: b.cliente_id ? String(b.cliente_id).toLowerCase() : b.cliente_id
-    }))
-    const processamentos = rawProc.map((p: any) => ({
-      ...p,
-      id: p.id ? String(p.id).toLowerCase() : p.id,
-      transportadora_id: p.transportadora_id ? String(p.transportadora_id).toLowerCase() : p.transportadora_id
-    }))
-
-    return { ok: true, fonte: 'SQL Server (DAB)', clientes, bases: basesNorm, processamentos }
-  }
-
-  const carregarDados = useCallback(async (q = quinzena, m = mes, a = ano, showLoader = false, forcarTesteSql = false): Promise<'SQL_DAB' | 'SQL_SERVER' | 'SUPABASE' | 'ERRO'> => {
+  const carregarDados = useCallback(async (q = quinzena, m = mes, a = ano, showLoader = false) => {
     if (showLoader) setIsRefreshing(true)
-    setErroSql(null)
-    let ultimoErro = ''
-    const agora = Date.now()
-    if (forcarTesteSql) {
-      localSqlOfflineUntilRef.current = 0
-      remoteSqlOfflineUntilRef.current = 0
-    }
-
+    setErroCarga(null)
     try {
-      // 1. Tentar DAB (SQL Server da rede Mantran — 172.31.22.95:5000 ou VITE_DAB_URL)
-      try {
-        const dabData = await consultarViaDab(q, m, a)
-        if (dabData?.ok) {
-          setClientesShopee(dabData.clientes)
-          setBases(dabData.bases)
-          setProcessamentosDB(dabData.processamentos)
-          setFonteConexao('SQL_DAB')
-          setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-          return 'SQL_DAB'
-        }
-      } catch (e: any) {
-        ultimoErro = e?.message || ultimoErro
-      }
-
-      // 2. Tentar serviço local direto SQL Server (127.0.0.1:3333 — funciona inclusive via HTTPS)
-      if (agora > localSqlOfflineUntilRef.current) {
-        try {
-          const ctrl = new AbortController()
-          const tid = setTimeout(() => ctrl.abort(), 1800)
-          const resLocal = await fetch(`http://127.0.0.1:3333/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`, { signal: ctrl.signal })
-          clearTimeout(tid)
-          if (resLocal.ok) {
-            const dataLocal = await resLocal.json()
-            if (dataLocal?.ok) {
-              if (Array.isArray(dataLocal.clientes)) setClientesShopee(dataLocal.clientes)
-              if (Array.isArray(dataLocal.bases)) setBases(dataLocal.bases)
-              setProcessamentosDB(dataLocal.processamentos || [])
-              setFonteConexao('SQL_SERVER')
-              setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-              return 'SQL_SERVER'
-            }
-          }
-          localSqlOfflineUntilRef.current = Date.now() + 60_000
-        } catch (e: any) {
-          localSqlOfflineUntilRef.current = Date.now() + 60_000
-          ultimoErro = e?.message || ultimoErro
-        }
-      }
-
-      // 3. Tentar rota /api/shopee-dados-sql (Vercel Serverless -> SQL Server) com timeout curto (3.5s)
-      if (agora > remoteSqlOfflineUntilRef.current) {
-        try {
-          const ctrl = new AbortController()
-          const tid = setTimeout(() => ctrl.abort(), 3500)
-          const res = await fetch(`/api/shopee-dados-sql?quinzena=${q}&mes=${m}&ano=${a}`, { signal: ctrl.signal })
-          clearTimeout(tid)
-          const data = await res.json().catch(() => null)
-          if (res.ok && data?.ok) {
-            if (Array.isArray(data.clientes)) setClientesShopee(data.clientes)
-            if (Array.isArray(data.bases)) setBases(data.bases)
-            setProcessamentosDB(data.processamentos || [])
-            const fonte = String(data.fonte || '').includes('DAB') ? 'SQL_DAB' : 'SQL_SERVER'
-            setFonteConexao(fonte)
-            setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-            return fonte
-          }
-          remoteSqlOfflineUntilRef.current = Date.now() + 60_000
-          if (data?.erro) ultimoErro = data.erro
-        } catch (e: any) {
-          remoteSqlOfflineUntilRef.current = Date.now() + 60_000
-          ultimoErro = e?.message || ultimoErro
-        }
-      }
-
-      // 4. Fallback automático para Supabase quando o SQL Server estiver inacessível (ex: fora da rede/VPN)
       const [cliRes, basesRes, procRes] = await Promise.all([
         supabase.from('clientes').select('id, nome_empresa, tipo, processos_shopee').eq('tipo', 'SHOPEE'),
         supabase.from('bases').select('id, nome_base, cliente_id'),
@@ -352,14 +221,10 @@ export function ProcessamentoShopee({
       setClientesShopee(clientes)
       setBases(basesNorm)
       setProcessamentosDB(processamentos)
-      setFonteConexao('SUPABASE')
       setUltimaSincronizacao(new Date().toLocaleTimeString('pt-BR'))
-      return 'SUPABASE'
-    } catch (errSql: any) {
-      console.error('Erro ao carregar Processamento Shopee (SQL Server e Supabase):', errSql)
-      setFonteConexao('ERRO')
-      setErroSql(errSql?.message || ultimoErro || 'Não foi possível carregar os dados do Processamento Shopee.')
-      return 'ERRO'
+    } catch (err: any) {
+      console.error('Erro ao carregar Processamento Shopee:', err)
+      setErroCarga(err?.message || 'Não foi possível carregar os dados do Processamento Shopee.')
     } finally {
       if (showLoader) setIsRefreshing(false)
     }
@@ -377,12 +242,27 @@ export function ProcessamentoShopee({
     return () => { ativo = false }
   }, [quinzena, mes, ano, carregarDados])
 
-  // Atualização periódica a cada 20 segundos diretamente do SQL Server
+  // Atualização em tempo real (Realtime) + fallback periódico a cada 20s
   useEffect(() => {
+    const channel = supabase
+      .channel(`shopee_proc_${quinzena}_${mes}_${ano}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shopee_processamentos' },
+        () => {
+          carregarDados(quinzena, mes, ano, false)
+        }
+      )
+      .subscribe()
+
     const interval = setInterval(() => {
       carregarDados(quinzena, mes, ano, false)
     }, 20000)
-    return () => clearInterval(interval)
+
+    return () => {
+      supabase.removeChannel(channel)
+      clearInterval(interval)
+    }
   }, [quinzena, mes, ano, carregarDados])
 
   // Mapeamento de base por cliente
@@ -656,28 +536,52 @@ export function ProcessamentoShopee({
     setIsSyncingSqlServer(true)
     setSyncFeedback(null)
     try {
-      const fonte = await carregarDados(quinzena, mes, ano, true, true)
-      if (fonte === 'SQL_DAB' || fonte === 'SQL_SERVER') {
-        setSyncFeedback({
-          tipo: 'sucesso',
-          texto: 'Dados consultados e atualizados diretamente do SQL Server (dbSuporte)!'
+      // Sincroniza os dados mais recentes do SQL Server para o Supabase
+      let resultado: any = null
+      let ultimoErro = ''
+
+      // 1. Tenta o serviço local (127.0.0.1:3333 — rede interna/VPN)
+      try {
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 30000)
+        const resLocal = await fetch('http://127.0.0.1:3333/api/sincronizar-shopee', {
+          method: 'POST',
+          signal: ctrl.signal
         })
-      } else if (fonte === 'SUPABASE') {
-        setSyncFeedback({
-          tipo: 'sucesso',
-          texto: 'SQL Server inacessível neste acesso — dados atualizados automaticamente via Supabase!'
-        })
-      } else {
-        setSyncFeedback({
-          tipo: 'erro',
-          texto: 'Não foi possível consultar os dados nem no SQL Server nem no Supabase.'
-        })
+        clearTimeout(tid)
+        const dataLocal = await resLocal.json().catch(() => null)
+        if (resLocal.ok && dataLocal?.ok) {
+          resultado = dataLocal
+        } else if (dataLocal?.erro) {
+          ultimoErro = dataLocal.erro
+        }
+      } catch (e: any) {
+        ultimoErro = e?.message || ultimoErro
       }
+
+      // 2. Fallback para a rota /api/sincronizar-shopee
+      if (!resultado) {
+        const res = await fetch('/api/sincronizar-shopee', { method: 'POST' })
+        const data = await res.json().catch(() => null)
+        if (res.ok && data?.ok) {
+          resultado = data
+        } else {
+          throw new Error(data?.erro || ultimoErro || 'Não foi possível sincronizar os processamentos agora.')
+        }
+      }
+
+      await carregarDados(quinzena, mes, ano, true)
+      setSyncFeedback({
+        tipo: 'sucesso',
+        texto: resultado.total !== undefined
+          ? `${resultado.total} registro(s) sincronizado(s) e atualizado(s) com sucesso!`
+          : 'Dados sincronizados e atualizados com sucesso!'
+      })
     } catch (err: any) {
-      console.error('Erro na consulta:', err)
+      console.error('Erro na sincronização:', err)
       setSyncFeedback({
         tipo: 'erro',
-        texto: err.message || 'Erro ao consultar dados.'
+        texto: err.message || 'Erro ao sincronizar os processamentos.'
       })
     } finally {
       setIsSyncingSqlServer(false)
@@ -742,33 +646,6 @@ export function ProcessamentoShopee({
                 <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-400 border border-orange-500/20">
                   4PL / Hubs
                 </span>
-                <span className={clsx(
-                  "text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full border flex items-center gap-1.5 shadow-sm",
-                  fonteConexao === 'SQL_DAB' || fonteConexao === 'SQL_SERVER'
-                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                    : fonteConexao === 'SUPABASE'
-                      ? "bg-sky-500/10 text-sky-400 border-sky-500/20"
-                      : "bg-red-500/10 text-red-400 border-red-500/30"
-                )}>
-                  <span className={clsx(
-                    "w-1.5 h-1.5 rounded-full",
-                    fonteConexao === 'SQL_DAB' || fonteConexao === 'SQL_SERVER'
-                      ? "bg-emerald-400 animate-pulse"
-                      : fonteConexao === 'SUPABASE'
-                        ? "bg-sky-400 animate-pulse"
-                        : "bg-red-400"
-                  )} />
-                  <Database className="w-3 h-3" />
-                  <span>
-                    {fonteConexao === 'SQL_DAB'
-                      ? 'SQL Server (DAB)'
-                      : fonteConexao === 'SQL_SERVER'
-                        ? 'SQL Server'
-                        : fonteConexao === 'SUPABASE'
-                          ? 'Supabase (Fallback)'
-                          : 'Indisponível'}
-                  </span>
-                </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-400 leading-tight">
                 Acompanhe em tempo real o status de fechamento de Last Mile, First Mile e Line Haul por quinzena
@@ -779,7 +656,7 @@ export function ProcessamentoShopee({
 
         {/* Action buttons */}
         <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
-          {/* Botão de Consulta Direta ao SQL Server */}
+          {/* Botão de Sincronização dos Processamentos */}
           {isAdmin && (
             <button
               onClick={handleSyncSqlServer}
@@ -790,17 +667,17 @@ export function ProcessamentoShopee({
                   ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30 cursor-wait"
                   : "bg-gradient-to-r from-emerald-500/20 via-teal-500/20 to-blue-500/20 hover:from-emerald-500/30 hover:via-teal-500/30 hover:to-blue-500/30 text-emerald-300 border-emerald-500/40 hover:border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
               )}
-              title="Consultar dados em tempo real diretamente do SQL Server (dbSuporte)"
+              title="Sincronizar processamentos mais recentes"
             >
               {isSyncingSqlServer ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                  <span>Consultando SQL Server...</span>
+                  <span>Sincronizando...</span>
                 </>
               ) : (
                 <>
                   <Database className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Atualizar SQL Server</span>
+                  <span>Sincronizar Dados</span>
                 </>
               )}
             </button>
@@ -1260,28 +1137,18 @@ export function ProcessamentoShopee({
         <div className="p-3 bg-slate-900/90 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0 flex-wrap gap-2">
           <span>Exibindo <strong>{filteredItems.length}</strong> de <strong>{dadosProcessamento.length}</strong> processos da {quinzena}ª Quinzena</span>
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
-            {erroSql && (
-              <span className="text-red-400 font-medium truncate max-w-xs" title={erroSql}>
-                {erroSql}
+            {erroCarga && (
+              <span className="text-red-400 font-medium truncate max-w-xs" title={erroCarga}>
+                {erroCarga}
               </span>
             )}
             <span className="flex items-center gap-1.5">
               <span className={clsx(
                 "inline-block w-2 h-2 rounded-full",
-                fonteConexao === 'SQL_DAB' || fonteConexao === 'SQL_SERVER'
-                  ? "bg-emerald-400 shadow-[0_0_6px_#10b981]"
-                  : fonteConexao === 'SUPABASE'
-                    ? "bg-sky-400 shadow-[0_0_6px_#38bdf8]"
-                    : "bg-red-400"
+                !erroCarga ? "bg-emerald-400 shadow-[0_0_6px_#10b981]" : "bg-red-400"
               )} />
               <strong className="text-slate-300 font-semibold">
-                {fonteConexao === 'SQL_DAB'
-                  ? 'SQL Server (DAB • dbSuporte)'
-                  : fonteConexao === 'SQL_SERVER'
-                    ? 'SQL Server (dbSuporte)'
-                    : fonteConexao === 'SUPABASE'
-                      ? 'Supabase (Fallback Automático)'
-                      : 'Indisponível'}
+                {!erroCarga ? 'Tempo real' : 'Erro de conexão'}
               </strong>
             </span>
             <span className="text-slate-600">•</span>

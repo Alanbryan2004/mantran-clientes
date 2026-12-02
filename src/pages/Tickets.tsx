@@ -47,7 +47,6 @@ import {
   MessageCircle,
   Copy,
   Pencil,
-  Database,
   RefreshCw
 } from 'lucide-react'
 import clsx from 'clsx'
@@ -895,10 +894,6 @@ function TicketsAgente() {
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
                 <span>Tickets</span>
-                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
-                  <Database className="w-3 h-3 text-emerald-600" />
-                  100% SQL Server
-                </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-500">{naoResolvidos} chamado(s) em aberto</p>
             </div>
@@ -2191,10 +2186,6 @@ function TicketsNavRail({ aberto, onToggle, view, onSelect }: {
             <div className="flex items-center justify-between px-2 py-1.5 mb-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wide text-slate-400">Navegação</span>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1 shadow-xs" title="Conectado ao SQL Server (dbSuporte)">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  SQL Server
-                </span>
               </div>
               <button
                 type="button"
@@ -2337,10 +2328,6 @@ function PainelControleView({ tickets, agentes, tecnicos, loading }: {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
             <span>Painel de Controle</span>
-            <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
-              <Database className="w-3 h-3 text-emerald-600" />
-              100% SQL Server
-            </span>
           </h1>
           <p className="text-[11px] sm:text-xs text-slate-500">Visão geral dos chamados</p>
         </div>
@@ -2851,10 +2838,6 @@ function ContatosView({ clientes, leoEmpresas = [], grupos, emailsFuncionarios, 
             <div>
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
                 <span>Contatos</span>
-                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
-                  <Database className="w-3 h-3 text-emerald-600" />
-                  100% SQL Server
-                </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
                 <span>{contatos.length} contato(s) cadastrado(s)</span>
@@ -4489,10 +4472,6 @@ function EmpresasView({ clientes, leoEmpresas, contatos, tickets, emailsFunciona
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
                 <span>Empresas</span>
-                <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
-                  <Database className="w-3 h-3 text-emerald-600" />
-                  100% SQL Server
-                </span>
               </h1>
               <p className="text-[11px] sm:text-xs text-slate-500">{linhas.length} empresa(s) • {totalAtivas} ativa(s)</p>
             </div>
@@ -5751,10 +5730,6 @@ function AdminCadastrosView({ cadastros, onChange }: {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-tight flex items-center gap-2">
             <span>Admin</span>
-            <span className="text-[10px] sm:text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 shadow-sm">
-              <Database className="w-3 h-3 text-emerald-600" />
-              100% SQL Server
-            </span>
           </h1>
           <p className="text-[11px] sm:text-xs text-slate-500">Configurações e cadastros do sistema de tickets</p>
         </div>
