@@ -320,6 +320,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             reqUp.input(key, sql.Int, val)
           } else if (val === null || val === undefined) {
             reqUp.input(key, sql.NVarChar, null)
+          } else if (typeof val === 'object') {
+            reqUp.input(key, sql.NVarChar(sql.MAX), JSON.stringify(val))
           } else {
             reqUp.input(key, sql.NVarChar, String(val))
           }

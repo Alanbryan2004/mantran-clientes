@@ -4491,9 +4491,36 @@ export const api = {
   },
 
   async getTicketById(id: string): Promise<Ticket & { mensagens: TicketMensagem[]; anexos: TicketAnexo[] }> {
+    const parseCust = (raw: any): TicketCustomizacaoItem[] => {
+      if (Array.isArray(raw)) return raw
+      if (typeof raw === 'string' && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw)
+          return Array.isArray(parsed) ? parsed : []
+        } catch {
+          return []
+        }
+      }
+      return []
+    }
+    const lerCustLocal = (): TicketCustomizacaoItem[] | null => {
+      try {
+        const raw = typeof window !== 'undefined' ? localStorage.getItem('@Mantran:ticket_customizacoes_itens') : null
+        const map = raw ? JSON.parse(raw) : {}
+        return id in map ? parseCust(map[id]) : null
+      } catch {
+        return null
+      }
+    }
+
     const sqlData = await this._fetchTicketsSql('getTicketById', { id })
     if (sqlData?.ticket) {
-      return sqlData.ticket
+      const custSql = parseCust(sqlData.ticket.customizacoes_itens)
+      const custLocal = lerCustLocal()
+      return {
+        ...sqlData.ticket,
+        customizacoes_itens: custSql.length > 0 ? custSql : (custLocal ?? [])
+      }
     }
     const [{ data: ticket, error: e1 }, { data: mensagens, error: e2 }, { data: anexos, error: e3 }] = await Promise.all([
       supabase.from('tickets').select('*').eq('id', id).single(),
@@ -4511,7 +4538,16 @@ export const api = {
         if (id in map) dataImpl = map[id]
       } catch {}
     }
-    return { ...(ticket as Ticket), data_implantacao: dataImpl ?? null, mensagens: mensagens || [], anexos: anexos || [] }
+    const custSupa = (ticket as any)?.customizacoes_itens !== undefined
+      ? parseCust((ticket as any).customizacoes_itens)
+      : (lerCustLocal() ?? [])
+    return {
+      ...(ticket as Ticket),
+      data_implantacao: dataImpl ?? null,
+      customizacoes_itens: custSupa,
+      mensagens: mensagens || [],
+      anexos: anexos || []
+    }
   },
 
   async createTicket(payload: Partial<Ticket>): Promise<Ticket> {
@@ -4591,6 +4627,16 @@ export const api = {
         }
       } catch {}
     }
+    if (updates.customizacoes_itens !== undefined) {
+      try {
+        if (typeof window !== 'undefined') {
+          const raw = localStorage.getItem('@Mantran:ticket_customizacoes_itens')
+          const map = raw ? JSON.parse(raw) : {}
+          map[id] = updates.customizacoes_itens || []
+          localStorage.setItem('@Mantran:ticket_customizacoes_itens', JSON.stringify(map))
+        }
+      } catch {}
+    }
 
     const sqlRes = await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
     const supaPromise = supabase
@@ -4605,9 +4651,9 @@ export const api = {
     }
 
     const { error } = await supaPromise
-    if (error && /data_implantacao/i.test(error.message || '')) {
-      // Coluna data_implantacao ainda não criada no Supabase: salva os demais campos e mantém fallback local
-      const { data_implantacao: _ign, ...resto } = updates
+    if (error && /data_implantacao|customizacoes_itens/i.test(error.message || '')) {
+      // Coluna nova ainda não criada no Supabase: salva os demais campos e mantém fallback local
+      const { data_implantacao: _ign1, customizacoes_itens: _ign2, ...resto } = updates
       if (Object.keys(resto).length > 0) {
         const { error: errResto } = await supabase
           .from('tickets')
@@ -7067,6 +7113,12 @@ export interface ConfigEmail {
   updated_at?: string
 }
 
+export interface TicketCustomizacaoItem {
+  id: string
+  nome: string
+  quantidade: number
+}
+
 export interface Ticket {
   id: string
   numero: number
@@ -7101,6 +7153,7 @@ export interface Ticket {
   fechado_por_id?: string | null
   fechado_por_nome?: string | null
   data_implantacao?: string | null
+  customizacoes_itens?: TicketCustomizacaoItem[] | null
 }
 
 export interface TicketHistorico {
