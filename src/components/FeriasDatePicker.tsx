@@ -165,18 +165,20 @@ export function FeriasDatePicker({
     return null
   }
 
-  // Grade de 42 dias (6 semanas) para o mês visível
+  // Grade somente com os dias reais do mês visível (com espaços vazios antes do dia 1 para alinhar na semana)
   const gridDias = useMemo(() => {
     const firstDayOfMonth = new Date(viewMonth.year, viewMonth.month, 1)
     const startWeekday = firstDayOfMonth.getDay() // 0 = Domingo
-    const startDate = new Date(viewMonth.year, viewMonth.month, 1 - startWeekday)
-    const cells: { ymd: string; day: number; inMonth: boolean }[] = []
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i)
+    const daysInMonth = new Date(viewMonth.year, viewMonth.month + 1, 0).getDate()
+    const cells: ({ ymd: string; day: number } | null)[] = []
+    for (let i = 0; i < startWeekday; i++) {
+      cells.push(null)
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(viewMonth.year, viewMonth.month, day)
       cells.push({
         ymd: toYmd(d),
-        day: d.getDate(),
-        inMonth: d.getMonth() === viewMonth.month
+        day
       })
     }
     return cells
@@ -322,9 +324,12 @@ export function FeriasDatePicker({
             ))}
           </div>
 
-          {/* Grade de dias */}
+          {/* Grade de dias (somente dias do mês selecionado) */}
           <div className="grid grid-cols-7 gap-1">
-            {gridDias.map(cell => {
+            {gridDias.map((cell, idx) => {
+              if (!cell) {
+                return <div key={`empty-${idx}`} className="h-8 w-full" aria-hidden="true" />
+              }
               const bloqueio = encontrarBloqueioDia(cell.ymd)
               const isSelectedExact = value === cell.ymd
               const isInSelectedRange = !!(rangeInicio && rangeFim && cell.ymd >= rangeInicio && cell.ymd <= rangeFim)
@@ -351,7 +356,6 @@ export function FeriasDatePicker({
                   onClick={() => handleSelectDay(cell.ymd, !!bloqueio)}
                   className={clsx(
                     'relative h-8 w-full rounded-lg text-[11px] font-semibold flex items-center justify-center transition-all select-none',
-                    !cell.inMonth && !bloqueio && !isSelectedExact && !isInSelectedRange && 'opacity-35',
                     bloqueio
                       ? clsx(
                           'bg-red-500/20 border border-red-500/50 text-red-300 cursor-not-allowed line-through decoration-red-400/80',

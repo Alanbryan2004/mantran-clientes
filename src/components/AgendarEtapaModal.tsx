@@ -187,14 +187,17 @@ function DiaUtilDatePicker({
 
   const cells = useMemo(() => {
     const first = new Date(viewMonth.year, viewMonth.month, 1)
-    const start = new Date(viewMonth.year, viewMonth.month, 1 - first.getDay())
-    const arr: { ymd: string; day: number; inMonth: boolean; dow: number }[] = []
-    for (let i = 0; i < 42; i++) {
-      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i)
+    const startWeekday = first.getDay()
+    const daysInMonth = new Date(viewMonth.year, viewMonth.month + 1, 0).getDate()
+    const arr: ({ ymd: string; day: number; dow: number } | null)[] = []
+    for (let i = 0; i < startWeekday; i++) {
+      arr.push(null)
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const d = new Date(viewMonth.year, viewMonth.month, day)
       arr.push({
         ymd: extrairDataLocalYMD(d),
-        day: d.getDate(),
-        inMonth: d.getMonth() === viewMonth.month,
+        day,
         dow: d.getDay()
       })
     }
@@ -264,7 +267,10 @@ function DiaUtilDatePicker({
           </div>
 
           <div className="grid grid-cols-7 gap-1">
-            {cells.map(c => {
+            {cells.map((c, idx) => {
+              if (!c) {
+                return <div key={`empty-${idx}`} className="h-8 w-full" aria-hidden="true" />
+              }
               const naoUtil = verificarDiaNaoUtilYmd(c.ymd)
               const passado = !!(minYmd && c.ymd < minYmd)
               const disabled = naoUtil.bloqueado || passado
@@ -283,7 +289,6 @@ function DiaUtilDatePicker({
                   }}
                   className={clsx(
                     'h-8 w-full rounded-lg text-[11px] font-semibold flex items-center justify-center transition-all select-none',
-                    !c.inMonth && !selected && 'opacity-30',
                     disabled
                       ? 'bg-slate-900/40 text-slate-600 cursor-not-allowed line-through'
                       : selected
