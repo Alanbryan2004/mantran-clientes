@@ -4197,16 +4197,23 @@ export const api = {
     return null
   },
 
-  // --- Tickets: Cadastros auxiliares (tipos, classificações, grupos, departamentos) ---
+  // --- Tickets: Cadastros auxiliares (tipos, classificações, grupos, departamentos, customizações) ---
   async getTicketCadastros(): Promise<{
     tipos: TicketCadastro[]
     classificacoes: TicketCadastro[]
     grupos: TicketCadastro[]
     departamentos: TicketCadastro[]
+    customizacoes: TicketCadastro[]
   }> {
     const sqlData = await this._fetchTicketsSql('getCadastros')
     if (sqlData?.cadastros) {
-      return sqlData.cadastros
+      return {
+        tipos: sqlData.cadastros.tipos || [],
+        classificacoes: sqlData.cadastros.classificacoes || [],
+        grupos: sqlData.cadastros.grupos || [],
+        departamentos: sqlData.cadastros.departamentos || [],
+        customizacoes: sqlData.cadastros.customizacoes || []
+      }
     }
     const carregar = async (tabela: string): Promise<TicketCadastro[]> => {
       try {
@@ -4216,23 +4223,52 @@ export const api = {
         return []
       }
     }
-    const [tipos, classificacoes, grupos, departamentos] = await Promise.all([
+    const [tipos, classificacoes, grupos, departamentos, customizacoes] = await Promise.all([
       carregar('ticket_tipos'),
       carregar('ticket_classificacoes'),
       carregar('ticket_grupos'),
-      carregar('ticket_departamentos')
+      carregar('ticket_departamentos'),
+      carregar('ticket_customizacoes')
     ])
-    return { tipos, classificacoes, grupos, departamentos }
+    return { tipos, classificacoes, grupos, departamentos, customizacoes }
   },
 
-  async createTicketCadastro(tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos', nome: string): Promise<TicketCadastro> {
-    const { data, error } = await supabase.from(tabela).insert({ nome: nome.trim() }).select('*').single()
+  async createTicketCadastro(
+    tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos' | 'ticket_customizacoes',
+    nome: string
+  ): Promise<TicketCadastro> {
+    const nomeLimpo = nome.trim()
+    const sqlRes = await this._fetchTicketsSql('createCadastro', {
+      method: 'POST',
+      body: { action: 'createCadastro', tabela, nome: nomeLimpo }
+    })
+    if (sqlRes?.item) {
+      // Espelha no Supabase com o mesmo ID em segundo plano
+      supabase
+        .from(tabela)
+        .upsert({ id: sqlRes.item.id, nome: sqlRes.item.nome || nomeLimpo, ativo: true }, { onConflict: 'id' })
+        .then(() => {}, () => {})
+      return sqlRes.item
+    }
+    const { data, error } = await supabase.from(tabela).insert({ nome: nomeLimpo }).select('*').single()
     if (error) throw error
     return data
   },
 
-  async deleteTicketCadastro(tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos', id: string): Promise<boolean> {
-    const { error } = await supabase.from(tabela).delete().eq('id', id)
+  async deleteTicketCadastro(
+    tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos' | 'ticket_customizacoes',
+    id: string
+  ): Promise<boolean> {
+    const sqlRes = await this._fetchTicketsSql('deleteCadastro', {
+      method: 'POST',
+      body: { action: 'deleteCadastro', tabela, id }
+    })
+    const supaPromise = supabase.from(tabela).delete().eq('id', id)
+    if (sqlRes?.ok) {
+      supaPromise.then(() => {}, () => {})
+      return true
+    }
+    const { error } = await supaPromise
     if (error) throw error
     return true
   },

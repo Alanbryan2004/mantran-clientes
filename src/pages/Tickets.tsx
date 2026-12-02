@@ -312,7 +312,7 @@ function TicketsAgente() {
   const [pagina, setPagina] = useState(1)
 
   // Cadastros auxiliares
-  const [cadastros, setCadastros] = useState<{ tipos: any[]; classificacoes: any[]; grupos: any[]; departamentos: any[] }>({ tipos: [], classificacoes: [], grupos: [], departamentos: [] })
+  const [cadastros, setCadastros] = useState<{ tipos: any[]; classificacoes: any[]; grupos: any[]; departamentos: any[]; customizacoes: any[] }>({ tipos: [], classificacoes: [], grupos: [], departamentos: [], customizacoes: [] })
 
   const fetchTickets = async (silencioso = false) => {
     if (!silencioso && tickets.length === 0) setLoading(true)
@@ -5701,19 +5701,20 @@ function VincularEmpresasModal({ empresa, todasEmpresas, onClose, onSalvo }: {
 }
 
 // ============================================================
-// View: Admin (cadastros de tipos, classificações, grupos, departamentos)
+// View: Admin (cadastros de tipos, classificações, grupos, departamentos, customizações)
 // ============================================================
 function AdminCadastrosView({ cadastros, onChange }: {
-  cadastros: { tipos: any[]; classificacoes: any[]; grupos: any[]; departamentos: any[] }
+  cadastros: { tipos: any[]; classificacoes: any[]; grupos: any[]; departamentos: any[]; customizacoes?: any[] }
   onChange: () => void
 }) {
   const [abaAdmin, setAbaAdmin] = useState<'cadastros' | 'email' | 'threads'>('cadastros')
 
   const grupos = [
-    { tabela: 'ticket_tipos' as const, titulo: 'Tipos', itens: cadastros.tipos },
-    { tabela: 'ticket_classificacoes' as const, titulo: 'Classificações', itens: cadastros.classificacoes },
-    { tabela: 'ticket_grupos' as const, titulo: 'Grupos', itens: cadastros.grupos },
-    { tabela: 'ticket_departamentos' as const, titulo: 'Departamentos', itens: cadastros.departamentos }
+    { tabela: 'ticket_tipos' as const, titulo: 'Tipos', placeholder: 'Novo tipo...', itens: cadastros.tipos, fullWidth: false },
+    { tabela: 'ticket_classificacoes' as const, titulo: 'Classificações', placeholder: 'Nova classificação...', itens: cadastros.classificacoes, fullWidth: false },
+    { tabela: 'ticket_grupos' as const, titulo: 'Grupos', placeholder: 'Novo grupo...', itens: cadastros.grupos, fullWidth: false },
+    { tabela: 'ticket_departamentos' as const, titulo: 'Departamentos', placeholder: 'Novo departamento...', itens: cadastros.departamentos, fullWidth: false },
+    { tabela: 'ticket_customizacoes' as const, titulo: 'Customizações', placeholder: 'Nova customização...', itens: cadastros.customizacoes || [], fullWidth: true }
   ]
 
   const tabCls = (ativo: boolean) => clsx(
@@ -5752,7 +5753,15 @@ function AdminCadastrosView({ cadastros, onChange }: {
         {abaAdmin === 'cadastros' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {grupos.map(g => (
-              <CadastroCard key={g.tabela} tabela={g.tabela} titulo={g.titulo} itens={g.itens} onChange={onChange} />
+              <CadastroCard
+                key={g.tabela}
+                tabela={g.tabela}
+                titulo={g.titulo}
+                placeholder={g.placeholder}
+                itens={g.itens}
+                fullWidth={g.fullWidth}
+                onChange={onChange}
+              />
             ))}
           </div>
         ) : abaAdmin === 'email' ? (
@@ -6033,13 +6042,16 @@ function ConfigEmailForm() {
   )
 }
 
-function CadastroCard({ tabela, titulo, itens, onChange }: {
-  tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos'
+function CadastroCard({ tabela, titulo, placeholder, itens, fullWidth, onChange }: {
+  tabela: 'ticket_tipos' | 'ticket_classificacoes' | 'ticket_grupos' | 'ticket_departamentos' | 'ticket_customizacoes'
   titulo: string
+  placeholder?: string
   itens: any[]
+  fullWidth?: boolean
   onChange: () => void
 }) {
   const [novo, setNovo] = useState('')
+  const [filtro, setFiltro] = useState('')
   const [salvando, setSalvando] = useState(false)
 
   const adicionar = async () => {
@@ -6069,16 +6081,41 @@ function CadastroCard({ tabela, titulo, itens, onChange }: {
     }
   }
 
+  const itensFiltrados = useMemo(() => {
+    const q = filtro.trim().toLowerCase()
+    if (!q) return itens
+    return itens.filter(it => String(it.nome || '').toLowerCase().includes(q))
+  }, [itens, filtro])
+
   return (
-    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 flex flex-col">
-      <h3 className="text-sm font-black text-slate-800 mb-3">{titulo}</h3>
+    <div className={clsx('bg-white border border-slate-200 rounded-2xl shadow-sm p-4 flex flex-col', fullWidth && 'md:col-span-2')}>
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+          <span>{titulo}</span>
+          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+            {itens.length}
+          </span>
+        </h3>
+        {itens.length > 8 && (
+          <div className="relative w-52 sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={filtro}
+              onChange={e => setFiltro(e.target.value)}
+              placeholder={`Filtrar ${titulo.toLowerCase()}...`}
+              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 text-xs focus:outline-none focus:border-brand-500 focus:bg-white"
+            />
+          </div>
+        )}
+      </div>
       <div className="flex gap-2 mb-3">
         <input
           type="text"
           value={novo}
           onChange={e => setNovo(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); adicionar() } }}
-          placeholder={`Novo ${titulo.toLowerCase().replace(/s$/, '')}...`}
+          placeholder={placeholder || `Novo ${titulo.toLowerCase().replace(/s$/, '')}...`}
           className="flex-1 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 text-sm focus:outline-none focus:border-brand-500"
         />
         <button
@@ -6090,18 +6127,23 @@ function CadastroCard({ tabela, titulo, itens, onChange }: {
           {salvando ? <Spinner className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
         </button>
       </div>
-      <div className="space-y-1.5 max-h-56 overflow-y-auto scrollbar-clean pr-1">
-        {itens.length === 0 ? (
-          <p className="text-xs text-slate-400 py-2">Nenhum registro.</p>
+      <div className={clsx(
+        'overflow-y-auto scrollbar-clean pr-1',
+        fullWidth ? 'grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-80' : 'space-y-1.5 max-h-56'
+      )}>
+        {itensFiltrados.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">
+            {filtro.trim() ? 'Nenhum item encontrado para o filtro.' : 'Nenhum registro.'}
+          </p>
         ) : (
-          itens.map(it => (
+          itensFiltrados.map(it => (
             <div key={it.id} className="group flex items-center justify-between px-3 py-2 rounded-lg bg-slate-50 border border-slate-200">
-              <span className="text-sm text-slate-700 truncate">{it.nome}</span>
+              <span className="text-sm text-slate-700 truncate" title={it.nome}>{it.nome}</span>
               <button
                 type="button"
                 onClick={() => remover(it.id, it.nome)}
                 title="Remover"
-                className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 cursor-pointer"
+                className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 cursor-pointer shrink-0"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

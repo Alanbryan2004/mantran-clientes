@@ -174,11 +174,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       if (action === 'getCadastros') {
-        const [resTipos, resClas, resGrupos, resDeps] = await Promise.all([
+        const [resTipos, resClas, resGrupos, resDeps, resCust] = await Promise.all([
           pool.request().query("SELECT * FROM ticket_tipos ORDER BY nome ASC"),
           pool.request().query("SELECT * FROM ticket_classificacoes ORDER BY nome ASC"),
           pool.request().query("SELECT * FROM ticket_grupos ORDER BY nome ASC"),
-          pool.request().query("SELECT * FROM ticket_departamentos ORDER BY nome ASC")
+          pool.request().query("SELECT * FROM ticket_departamentos ORDER BY nome ASC"),
+          pool.request().query("SELECT * FROM ticket_customizacoes ORDER BY nome ASC").catch(() => ({ recordset: [] }))
         ])
         res.status(200).json({
           ok: true,
@@ -187,7 +188,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             tipos: (resTipos.recordset || []).map(normalizarRow),
             classificacoes: (resClas.recordset || []).map(normalizarRow),
             grupos: (resGrupos.recordset || []).map(normalizarRow),
-            departamentos: (resDeps.recordset || []).map(normalizarRow)
+            departamentos: (resDeps.recordset || []).map(normalizarRow),
+            customizacoes: (resCust.recordset || []).map(normalizarRow)
           }
         })
         return
@@ -196,6 +198,46 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (req.method === 'POST') {
       const body = req.body || {}
+      const CADASTRO_TABLES = new Set([
+        'ticket_tipos',
+        'ticket_classificacoes',
+        'ticket_grupos',
+        'ticket_departamentos',
+        'ticket_customizacoes'
+      ])
+
+      if (action === 'createCadastro') {
+        const tabela = String(body.tabela || '')
+        const nome = String(body.nome || '').trim()
+        if (!CADASTRO_TABLES.has(tabela) || !nome) {
+          res.status(400).json({ ok: false, erro: 'Tabela ou nome inválido' })
+          return
+        }
+        const newId = body.id || crypto.randomUUID()
+        await pool.request()
+          .input('id', sql.UniqueIdentifier, newId)
+          .input('nome', sql.NVarChar(200), nome)
+          .query(`INSERT INTO [${tabela}] (id, nome) VALUES (@id, @nome)`)
+        const inserted = await pool.request()
+          .input('id', sql.UniqueIdentifier, newId)
+          .query(`SELECT * FROM [${tabela}] WHERE id = @id`)
+        res.status(200).json({ ok: true, item: normalizarRow(inserted.recordset?.[0] || { id: newId, nome, ativo: true }) })
+        return
+      }
+
+      if (action === 'deleteCadastro') {
+        const tabela = String(body.tabela || '')
+        const id = String(body.id || '')
+        if (!CADASTRO_TABLES.has(tabela) || !id) {
+          res.status(400).json({ ok: false, erro: 'Tabela ou ID inválido' })
+          return
+        }
+        await pool.request()
+          .input('id', sql.UniqueIdentifier, id)
+          .query(`DELETE FROM [${tabela}] WHERE id = @id`)
+        res.status(200).json({ ok: true })
+        return
+      }
 
       if (action === 'createTicket') {
         const p = body.payload || {}
@@ -502,11 +544,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       if (action === 'getCadastros') {
-        const [resTipos, resClas, resGrupos, resDeps] = await Promise.all([
+        const [resTipos, resClas, resGrupos, resDeps, resCust] = await Promise.all([
           supa.from('ticket_tipos').select('*').order('nome', { ascending: true }),
           supa.from('ticket_classificacoes').select('*').order('nome', { ascending: true }),
           supa.from('ticket_grupos').select('*').order('nome', { ascending: true }),
-          supa.from('ticket_departamentos').select('*').order('nome', { ascending: true })
+          supa.from('ticket_departamentos').select('*').order('nome', { ascending: true }),
+          supa.from('ticket_customizacoes').select('*').order('nome', { ascending: true })
         ])
         res.status(200).json({
           ok: true,
@@ -515,7 +558,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             tipos: resTipos.data || [],
             classificacoes: resClas.data || [],
             grupos: resGrupos.data || [],
-            departamentos: resDeps.data || []
+            departamentos: resDeps.data || [],
+            customizacoes: resCust.data || []
           }
         })
         return
