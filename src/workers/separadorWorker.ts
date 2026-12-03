@@ -1,132 +1,12 @@
 import * as XLSX from 'xlsx'
-
-// 53 colunas oficiais esperadas na planilha de Pré-Fatura da Shopee
-const CABECALHO_ESPERADO = [
-  "tipo do serviço", "operação", "soc", "hub", "rota", "período(ano_mês_quinzena)",
-  "3pl tracking number / número etiqueta / ordem (shopee)",
-  "3pl tracking number (enviado por api pela transportadora)",
-  "data da prestação do serviço", "nome tomador do serviço", "cnpj tomador",
-  "nome transportadora (3pl)", "cnpj emitente (3pl)", "cep origem", "cidade origem",
-  "uf origem", "cep entrega", "cidade entrega", "uf entrega", "dados do seller",
-  "data da entrega", "quantidade volume", "peso real", "peso cubado",
-  "peso calculado/cobrado", "km rodado", "tipo do veículo",
-  "fator agrupador (p/ cobrança por veiculo)", "placa", "valor nota fiscal mercadoria",
-  "tarifa aplicada", "frete/tarifa base (peso/km/veículo)", "frete calculado", "adv",
-  "gris", "aliquota icms/iss", "base calc icms/iss", "valor icms/iss", "icms subst",
-  "outros valores", "descontos", "valor final à receber", "data emissão cte/nf",
-  "fatura", "número cte", "número nf", "serie cte/ nf", "chave de acesso cte",
-  "motivo rejeição cte", "prefeitura nfse", "comentários", "payment orders", "nome motorista"
-]
-
-const COLUNA_OPERACAO = "operação"
-const COLUNA_VALOR = "valor final à receber"
-
-const norm = (v: any) => String(v ?? "").replace(/\u00a0/g, " ").normalize("NFC").trim().toLowerCase()
-const ESPERADO_NORM = CABECALHO_ESPERADO.map(norm)
-const IDX_OP = ESPERADO_NORM.indexOf(norm(COLUNA_OPERACAO))
-const IDX_VALOR = ESPERADO_NORM.indexOf(norm(COLUNA_VALOR))
-const N = ESPERADO_NORM.length
-
-const COL_LETTERS: string[] = []
-for (let i = 0; i <= 150; i++) {
-  COL_LETTERS.push(XLSX.utils.encode_col(i))
-}
-const colName = (i: number) => COL_LETTERS[i] || XLSX.utils.encode_col(i)
-
-const LINHAS_BUSCA = 15
-const MIN_RECONHECIDAS = Math.ceil(N / 3)
+import {
+  COL_LETTERS,
+  IDX_OP,
+  IDX_VALOR,
+  validarCabecalho,
+} from '../lib/separadorCabecalho'
 
 const limparNome = (s: any) => String(s).replace(/[\\/:*?"<>|]/g, "-").replace(/\s+/g, " ").trim()
-
-function validarCabecalho(ws: any) {
-  if (!ws || !ws["!ref"]) return { ok: false, motivo: "Aba vazia ou sem dados" }
-  const range = XLSX.utils.decode_range(ws["!ref"])
-  const data = ws["!data"]
-  const ultimaCol = Math.max(range.e.c, N - 1)
-
-  const lerLinha = (r: number) => {
-    const v: string[] = []
-    if (data && data[r]) {
-      const row = data[r]
-      for (let c = 0; c <= ultimaCol; c++) {
-        const cell = row[c]
-        v.push(cell ? norm(cell.v) : "")
-      }
-    } else {
-      const rowNumStr = String(r + 1)
-      for (let c = 0; c <= ultimaCol; c++) {
-        const col = COL_LETTERS[c] || XLSX.utils.encode_col(c)
-        const cell = ws[col + rowNumStr]
-        v.push(cell ? norm(cell.v) : "")
-      }
-    }
-    return v
-  }
-
-  const esperadoSet = new Set(ESPERADO_NORM)
-
-  let melhor: { r: number; lido: string[]; score: number } | null = null
-  for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + LINHAS_BUSCA - 1); r++) {
-    const lido = lerLinha(r)
-    const score = new Set(lido.filter(x => esperadoSet.has(x))).size
-    if (!melhor || score > melhor.score) melhor = { r, lido, score }
-    if (score === N) break
-  }
-
-  if (!melhor || melhor.score === 0) {
-    return { ok: false, motivo: "Nenhuma coluna do cabeçalho Shopee foi encontrada nesta aba" }
-  }
-  if (melhor.score < MIN_RECONHECIDAS) {
-    return { ok: false, motivo: `Não parece ser a planilha Shopee: apenas ${melhor.score} de ${N} colunas reconhecidas` }
-  }
-
-  const { r, lido } = melhor
-  const linhaTxt = `linha ${r + 1}`
-  const posicoes = new Map<string, number[]>()
-  lido.forEach((v, i) => {
-    if (v) {
-      if (!posicoes.has(v)) posicoes.set(v, [])
-      posicoes.get(v)!.push(i)
-    }
-  })
-
-  const faltando: any[] = []
-  const extras: any[] = []
-  const repetidas: any[] = []
-  const foraPosicao: any[] = []
-
-  ESPERADO_NORM.forEach((nome, i) => {
-    const pos = posicoes.get(nome)
-    if (!pos) faltando.push({ col: colName(i), nome: CABECALHO_ESPERADO[i] })
-    else if (pos.length > 1) repetidas.push({ col: pos.map(colName).join(", "), nome: CABECALHO_ESPERADO[i] })
-  })
-
-  lido.forEach((v, i) => {
-    if (v && !esperadoSet.has(v)) extras.push({ col: colName(i), nome: v })
-  })
-
-  if (!faltando.length && !extras.length && !repetidas.length) {
-    ESPERADO_NORM.forEach((nome, i) => {
-      const p = posicoes.get(nome)![0]
-      if (p !== i) foraPosicao.push({ col: colName(p), nome: CABECALHO_ESPERADO[i], esperado: colName(i) })
-    })
-  }
-
-  const totalDiffs = faltando.length + extras.length + repetidas.length + foraPosicao.length
-  if (!totalDiffs) return { ok: true, linhaCab: r, range, linhaTxt }
-
-  const partes: string[] = []
-  if (faltando.length) partes.push(`${faltando.length} ${faltando.length === 1 ? 'coluna faltando' : 'colunas faltando'}`)
-  if (extras.length) partes.push(`${extras.length} ${extras.length === 1 ? 'coluna a mais' : 'colunas a mais'}`)
-  if (repetidas.length) partes.push(`${repetidas.length} ${repetidas.length === 1 ? 'coluna repetida' : 'colunas repetidas'}`)
-  if (foraPosicao.length) partes.push(`${foraPosicao.length} ${foraPosicao.length === 1 ? 'coluna fora de posição' : 'colunas fora de posição'}`)
-
-  return {
-    ok: false,
-    motivo: `Cabeçalho encontrado na ${linhaTxt}, mas com ${partes.join(', ')}`,
-    diag: { faltando, extras, repetidas, foraPosicao }
-  }
-}
 
 function copiarCelula(cell: any) {
   const n: any = { t: cell.t, v: cell.v }
@@ -135,9 +15,15 @@ function copiarCelula(cell: any) {
   return n
 }
 
-function montarArquivo(ws: any, nomeAba: string, linhaCab: number, linhas: number[]): Uint8Array {
+function montarArquivo(
+  ws: any,
+  nomeAba: string,
+  linhaCab: number,
+  linhas: number[],
+  totalColunas: number
+): Uint8Array {
   const out: any = {}
-  const lastC = N - 1
+  const lastC = Math.max(0, totalColunas - 1)
   const data = ws["!data"]
   let outR = 0
 
@@ -166,7 +52,7 @@ function montarArquivo(ws: any, nomeAba: string, linhaCab: number, linhas: numbe
   const ref = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(outR - 1, 0), c: lastC } })
   out["!ref"] = ref
   out["!autofilter"] = { ref }
-  if (ws["!cols"]) out["!cols"] = ws["!cols"].slice(0, N)
+  if (ws["!cols"]) out["!cols"] = ws["!cols"].slice(0, totalColunas)
 
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, out, (nomeAba || "Planilha1").slice(0, 31))
@@ -191,7 +77,7 @@ self.onmessage = async (e: MessageEvent) => {
       cellHTML: false
     })
 
-    self.postMessage({ type: 'PROGRESS', id, percent: 45, stageText: 'Conferindo estrutura das abas e 53 colunas da Shopee...' })
+    self.postMessage({ type: 'PROGRESS', id, percent: 45, stageText: 'Conferindo estrutura das abas e colunas oficiais da Shopee (53 ou 54 colunas)...' })
 
     const abas = wb.SheetNames.map(nome => ({
       nome,
@@ -221,6 +107,7 @@ self.onmessage = async (e: MessageEvent) => {
 
     const alvo = validas[0]
     res.abaUsada = alvo.nome
+    const totalColunas = alvo.totalColunas || 53
     const ws = wb.Sheets[alvo.nome]
     const { linhaCab, range } = alvo
 
@@ -238,11 +125,11 @@ self.onmessage = async (e: MessageEvent) => {
     for (let r = linhaCab + 1; r <= range.e.r; r++) {
       if ((r - linhaCab) % 2500 === 0) {
         const pct = Math.min(85, Math.round(50 + ((r - linhaCab) / totalRows) * 35))
-        self.postMessage({ 
-          type: 'PROGRESS', 
-          id, 
-          percent: pct, 
-          stageText: `Analisando registros: ${(r - linhaCab).toLocaleString('pt-BR')} de ${totalRows.toLocaleString('pt-BR')}...` 
+        self.postMessage({
+          type: 'PROGRESS',
+          id,
+          percent: pct,
+          stageText: `Analisando registros: ${(r - linhaCab).toLocaleString('pt-BR')} de ${totalRows.toLocaleString('pt-BR')}...`
         })
       }
 
@@ -319,7 +206,7 @@ self.onmessage = async (e: MessageEvent) => {
     res.grupos = [...mapa.values()]
       .sort((a, b) => a.op.localeCompare(b.op, "pt-BR"))
       .map(g => {
-        const fileBytes = montarArquivo(ws, alvo.nome, linhaCab, g.linhas)
+        const fileBytes = montarArquivo(ws, alvo.nome, linhaCab, g.linhas, totalColunas)
         return {
           op: g.op,
           linhas: g.linhas,

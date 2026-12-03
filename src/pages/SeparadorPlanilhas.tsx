@@ -18,70 +18,27 @@ import {
   Info,
   Check,
   ShieldAlert,
-  X
+  X,
+  Copy
 } from 'lucide-react'
 import clsx from 'clsx'
+import {
+  CABECALHO_ESPERADO,
+  COL_LETTERS,
+  IDX_OP,
+  IDX_VALOR,
+  validarCabecalho,
+  type AbaValidacao,
+  type DiagItem,
+  type DiagEspacoItem,
+  type DiagResult,
+} from '../lib/separadorCabecalho'
 
-// 53 colunas oficiais esperadas na planilha de Pré-Fatura da Shopee
-export const CABECALHO_ESPERADO = [
-  "tipo do serviço", "operação", "soc", "hub", "rota", "período(ano_mês_quinzena)",
-  "3pl tracking number / número etiqueta / ordem (shopee)",
-  "3pl tracking number (enviado por api pela transportadora)",
-  "data da prestação do serviço", "nome tomador do serviço", "cnpj tomador",
-  "nome transportadora (3pl)", "cnpj emitente (3pl)", "cep origem", "cidade origem",
-  "uf origem", "cep entrega", "cidade entrega", "uf entrega", "dados do seller",
-  "data da entrega", "quantidade volume", "peso real", "peso cubado",
-  "peso calculado/cobrado", "km rodado", "tipo do veículo",
-  "fator agrupador (p/ cobrança por veiculo)", "placa", "valor nota fiscal mercadoria",
-  "tarifa aplicada", "frete/tarifa base (peso/km/veículo)", "frete calculado", "adv",
-  "gris", "aliquota icms/iss", "base calc icms/iss", "valor icms/iss", "icms subst",
-  "outros valores", "descontos", "valor final à receber", "data emissão cte/nf",
-  "fatura", "número cte", "número nf", "serie cte/ nf", "chave de acesso cte",
-  "motivo rejeição cte", "prefeitura nfse", "comentários", "payment orders", "nome motorista"
-]
-
-const COLUNA_OPERACAO = "operação"
-const COLUNA_VALOR = "valor final à receber"
-
-const norm = (v: any) => String(v ?? "").replace(/\u00a0/g, " ").normalize("NFC").trim().toLowerCase()
-const ESPERADO_NORM = CABECALHO_ESPERADO.map(norm)
-const IDX_OP = ESPERADO_NORM.indexOf(norm(COLUNA_OPERACAO))
-const IDX_VALOR = ESPERADO_NORM.indexOf(norm(COLUNA_VALOR))
-const N = ESPERADO_NORM.length
+export { CABECALHO_ESPERADO }
+export type { AbaValidacao, DiagItem, DiagEspacoItem, DiagResult }
 
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
 const intFmt = new Intl.NumberFormat("pt-BR")
-const COL_LETTERS: string[] = []
-for (let i = 0; i <= 150; i++) {
-  COL_LETTERS.push(XLSX.utils.encode_col(i))
-}
-const colName = (i: number) => COL_LETTERS[i] || XLSX.utils.encode_col(i)
-
-const LINHAS_BUSCA = 15
-const MIN_RECONHECIDAS = Math.ceil(N / 3)
-
-export interface DiagItem {
-  col: string
-  nome: string
-  esperado?: string
-}
-
-export interface DiagResult {
-  faltando: DiagItem[]
-  extras: DiagItem[]
-  repetidas: DiagItem[]
-  foraPosicao: DiagItem[]
-}
-
-export interface AbaValidacao {
-  nome: string
-  ok: boolean
-  motivo?: string
-  linhaCab?: number
-  linhaTxt?: string
-  range?: any
-  diag?: DiagResult
-}
 
 export interface GrupoOperacao {
   op: string
@@ -104,94 +61,92 @@ export interface ResultadoProcessamento {
   erro: string | null
 }
 
-function validarCabecalho(ws: any): { ok: boolean; motivo?: string; linhaCab?: number; linhaTxt?: string; range?: any; diag?: DiagResult } {
-  if (!ws || !ws["!ref"]) return { ok: false, motivo: "Aba vazia ou sem dados" }
-  const range = XLSX.utils.decode_range(ws["!ref"])
-  const data = ws["!data"]
-  const ultimaCol = Math.max(range.e.c, N - 1)
+// Renderiza o texto bruto do cabeçalho destacando visualmente espaços no início, fim ou extras no meio
+function renderTextoComEspacosDestacados(raw: string, esperado: string) {
+  const parts: Array<{ texto: string; destaque: boolean; title?: string }> = []
+  const leadingMatch = raw.match(/^\s+/)
+  const trailingMatch = raw.match(/\s+$/)
+  const leadLen = leadingMatch ? leadingMatch[0].length : 0
+  const trailLen = trailingMatch ? trailingMatch[0].length : 0
 
-  const lerLinha = (r: number) => {
-    const v: string[] = []
-    if (data && data[r]) {
-      const row = data[r]
-      for (let c = 0; c <= ultimaCol; c++) {
-        const cell = row[c]
-        v.push(cell ? norm(cell.v) : "")
-      }
-    } else {
-      const rowNumStr = String(r + 1)
-      for (let c = 0; c <= ultimaCol; c++) {
-        const col = COL_LETTERS[c] || XLSX.utils.encode_col(c)
-        const cell = ws[col + rowNumStr]
-        v.push(cell ? norm(cell.v) : "")
-      }
-    }
-    return v
-  }
-
-  const esperadoSet = new Set(ESPERADO_NORM)
-
-  let melhor: { r: number; lido: string[]; score: number } | null = null
-  for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + LINHAS_BUSCA - 1); r++) {
-    const lido = lerLinha(r)
-    const score = new Set(lido.filter(x => esperadoSet.has(x))).size
-    if (!melhor || score > melhor.score) melhor = { r, lido, score }
-    if (score === N) break
-  }
-
-  if (!melhor || melhor.score === 0) {
-    return { ok: false, motivo: "Nenhuma coluna do cabeçalho Shopee foi encontrada nesta aba" }
-  }
-  if (melhor.score < MIN_RECONHECIDAS) {
-    return { ok: false, motivo: `Não parece ser a planilha Shopee: apenas ${melhor.score} de ${N} colunas reconhecidas` }
-  }
-
-  const { r, lido } = melhor
-  const linhaTxt = `linha ${r + 1}`
-  const posicoes = new Map<string, number[]>()
-  lido.forEach((v, i) => {
-    if (v) {
-      if (!posicoes.has(v)) posicoes.set(v, [])
-      posicoes.get(v)!.push(i)
-    }
-  })
-
-  const faltando: DiagItem[] = []
-  const extras: DiagItem[] = []
-  const repetidas: DiagItem[] = []
-  const foraPosicao: DiagItem[] = []
-
-  ESPERADO_NORM.forEach((nome, i) => {
-    const pos = posicoes.get(nome)
-    if (!pos) faltando.push({ col: colName(i), nome: CABECALHO_ESPERADO[i] })
-    else if (pos.length > 1) repetidas.push({ col: pos.map(colName).join(", "), nome: CABECALHO_ESPERADO[i] })
-  })
-
-  lido.forEach((v, i) => {
-    if (v && !esperadoSet.has(v)) extras.push({ col: colName(i), nome: v })
-  })
-
-  if (!faltando.length && !extras.length && !repetidas.length) {
-    ESPERADO_NORM.forEach((nome, i) => {
-      const p = posicoes.get(nome)![0]
-      if (p !== i) foraPosicao.push({ col: colName(p), nome: CABECALHO_ESPERADO[i], esperado: colName(i) })
+  if (leadLen > 0) {
+    parts.push({
+      texto: '␣'.repeat(leadLen),
+      destaque: true,
+      title: leadLen === 1 ? 'Espaço indevido no início' : `${leadLen} espaços indevidos no início`,
     })
   }
 
-  const totalDiffs = faltando.length + extras.length + repetidas.length + foraPosicao.length
-  if (!totalDiffs) return { ok: true, linhaCab: r, range, linhaTxt }
+  const meio = raw.slice(leadLen, trailLen > 0 ? raw.length - trailLen : raw.length)
+  const esperadoLower = esperado.trim().toLowerCase()
+  const meioLower = meio.toLowerCase()
 
-  const partes: string[] = []
-  if (faltando.length) partes.push(`${faltando.length} ${faltando.length === 1 ? 'coluna faltando' : 'colunas faltando'}`)
-  if (extras.length) partes.push(`${extras.length} ${extras.length === 1 ? 'coluna a mais' : 'colunas a mais'}`)
-  if (repetidas.length) partes.push(`${repetidas.length} ${repetidas.length === 1 ? 'coluna repetida' : 'colunas repetidas'}`)
-  if (foraPosicao.length) partes.push(`${foraPosicao.length} ${foraPosicao.length === 1 ? 'coluna fora de posição' : 'colunas fora de posição'}`)
-
-  return {
-    ok: false,
-    motivo: `Cabeçalho encontrado na ${linhaTxt}, mas com ${partes.join(', ')}`,
-    diag: { faltando, extras, repetidas, foraPosicao }
+  if (meio.length > 0) {
+    if (meioLower === esperadoLower) {
+      parts.push({ texto: meio, destaque: false })
+    } else {
+      // Percorre comparando caractere a caractere ignorando espaços extras no texto encontrado
+      let ei = 0
+      let bufNormal = ''
+      const flushNormal = () => {
+        if (bufNormal) {
+          parts.push({ texto: bufNormal, destaque: false })
+          bufNormal = ''
+        }
+      }
+      for (let i = 0; i < meio.length; i++) {
+        const ch = meio[i]
+        const chLower = ch.toLowerCase()
+        if (/\s/.test(ch)) {
+          if (ei < esperadoLower.length && /\s/.test(esperadoLower[ei])) {
+            bufNormal += ch
+            ei++
+          } else {
+            flushNormal()
+            parts.push({ texto: '␣', destaque: true, title: 'Espaço extra no meio — remover' })
+          }
+        } else {
+          // Pula espaços do esperado que faltaram no texto encontrado
+          while (ei < esperadoLower.length && /\s/.test(esperadoLower[ei])) {
+            ei++
+          }
+          bufNormal += ch
+          if (ei < esperadoLower.length && esperadoLower[ei] === chLower) {
+            ei++
+          }
+        }
+      }
+      flushNormal()
+    }
   }
+
+  if (trailLen > 0 && raw.trim().length > 0) {
+    parts.push({
+      texto: '␣'.repeat(trailLen),
+      destaque: true,
+      title: trailLen === 1 ? 'Espaço indevido no final' : `${trailLen} espaços indevidos no final`,
+    })
+  }
+
+  return (
+    <span className="font-mono text-xs break-all">
+      "
+      {parts.map((p, idx) =>
+        p.destaque ? (
+          <span
+            key={idx}
+            title={p.title}
+            className="inline-block px-1 mx-0.5 rounded bg-rose-600 text-white font-black align-baseline shadow-2xs"
+          >
+            {p.texto}
+          </span>
+        ) : (
+          <span key={idx}>{p.texto}</span>
+        )
+      )}
+      "
+    </span>
+  )
 }
 
 function linhaVazia(ws: any, rowNumStr: string, c0: number, c1: number): boolean {
@@ -225,9 +180,9 @@ function copiarCelula(cell: any) {
   return n
 }
 
-function montarArquivo(ws: any, nomeAba: string, linhaCab: number, linhas: number[]) {
+function montarArquivo(ws: any, nomeAba: string, linhaCab: number, linhas: number[], totalColunas: number) {
   const out: any = {}
-  const lastC = N - 1
+  const lastC = Math.max(0, totalColunas - 1)
   let outR = 0
   const copiarLinha = (r: number) => {
     const rowNumStr = String(r + 1)
@@ -246,7 +201,7 @@ function montarArquivo(ws: any, nomeAba: string, linhaCab: number, linhas: numbe
   const ref = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(outR - 1, 0), c: lastC } })
   out["!ref"] = ref
   out["!autofilter"] = { ref }
-  if (ws["!cols"]) out["!cols"] = ws["!cols"].slice(0, N)
+  if (ws["!cols"]) out["!cols"] = ws["!cols"].slice(0, totalColunas)
 
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, out, (nomeAba || "Planilha1").slice(0, 31))
@@ -359,6 +314,7 @@ export function SeparadorPlanilhas() {
 
     const alvo = validas[0]
     res.abaUsada = alvo.nome
+    const totalColunas = alvo.totalColunas || 53
     const ws = wb.Sheets[alvo.nome]
     const { linhaCab, range } = alvo
 
@@ -386,7 +342,7 @@ export function SeparadorPlanilhas() {
       }
 
       const rowNumStr = String(r + 1)
-      if (linhaVazia(ws, rowNumStr, 0, N - 1)) continue
+      if (linhaVazia(ws, rowNumStr, 0, totalColunas - 1)) continue
 
       const cOp = ws[colOpKey + rowNumStr]
       let op = cOp ? String(cOp.v ?? "").replace(/\u00a0/g, " ").trim() : ""
@@ -425,7 +381,7 @@ export function SeparadorPlanilhas() {
       .map(g => ({
         ...g,
         filename: `${base} - ${limparNome(g.op)}.xlsx`,
-        build: () => montarArquivo(ws, alvo.nome, linhaCab, g.linhas)
+        build: () => montarArquivo(ws, alvo.nome, linhaCab, g.linhas, totalColunas)
       }))
 
     res.totalLinhas = [...mapa.values()].reduce((s, g) => s + g.linhas.length, 0)
@@ -538,7 +494,7 @@ export function SeparadorPlanilhas() {
           setProgress({
             percent: 45,
             currentFile: f.name,
-            stageText: 'Lendo abas e conferindo conformidade das 53 colunas da Shopee...',
+            stageText: 'Lendo abas e conferindo conformidade das colunas oficiais da Shopee (53 ou 54 colunas)...',
             totalFiles: files.length,
             currentIndex: fileIndex
           })
@@ -668,7 +624,7 @@ export function SeparadorPlanilhas() {
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-              Valida o layout de pré-fatura (53 colunas) e divide automaticamente por operação para importação no Mantran.
+              Valida o layout de pré-fatura (53 ou 54 colunas) e divide automaticamente por operação para importação no Mantran.
             </p>
           </div>
         </div>
@@ -709,7 +665,7 @@ export function SeparadorPlanilhas() {
           </div>
           <div>
             <h4 className="text-xs font-bold text-slate-900">Diagnóstico Automático</h4>
-            <p className="text-[11px] text-slate-500 mt-0.5">O sistema confere as 53 colunas e aponta qualquer divergência</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">O sistema confere as 53 ou 54 colunas e aponta qualquer divergência ou espaço indevido</p>
           </div>
         </div>
 
@@ -832,7 +788,7 @@ export function SeparadorPlanilhas() {
             </div>
             <div className={clsx("flex items-center gap-1.5 justify-center font-medium", progress.percent >= 60 ? "text-orange-600 font-bold" : "")}>
               <CheckCircle2 className={clsx("w-3.5 h-3.5", progress.percent >= 60 ? "text-orange-600" : "text-slate-300")} />
-              <span>2. Validação 53 colunas</span>
+              <span>2. Validação do cabeçalho</span>
             </div>
             <div className={clsx("flex items-center gap-1.5 justify-end font-medium", progress.percent >= 95 ? "text-orange-600 font-bold" : "")}>
               <CheckCircle2 className={clsx("w-3.5 h-3.5", progress.percent >= 95 ? "text-orange-600" : "text-slate-300")} />
@@ -1021,7 +977,7 @@ export function SeparadorPlanilhas() {
                                     </strong>
                                     {a.ok && isUsada && (
                                       <span className="text-xs text-slate-500">
-                                        • Cabeçalho na {a.linhaTxt} confere com as 53 colunas exigidas
+                                        • Cabeçalho na {a.linhaTxt} confere com as {a.totalColunas || 53} colunas exigidas
                                       </span>
                                     )}
                                   </div>
@@ -1035,6 +991,73 @@ export function SeparadorPlanilhas() {
                                   {/* Diagnóstico Detalhado */}
                                   {a.diag && (
                                     <div className="mt-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                                      {a.diag.espacos && a.diag.espacos.length > 0 && (
+                                        <div className="p-3 rounded-xl bg-amber-50/90 border-2 border-amber-300 space-y-2.5">
+                                          <div>
+                                            <h5 className="font-black text-amber-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                                              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                                              Espaço Indevido no Cabeçalho ({a.diag.espacos.length}) — Remova o espaço para corrigir
+                                            </h5>
+                                            <p className="text-[11px] text-amber-900/90 mt-1">
+                                              O nome da coluna está certo, mas há <strong>espaço a mais (ou faltando)</strong> no cabeçalho. O marcador{' '}
+                                              <span className="inline-block px-1 rounded bg-rose-600 text-white font-mono font-black text-[10px]">␣</span>{' '}
+                                              mostra exatamente onde está o espaço para remover:
+                                            </p>
+                                          </div>
+                                          <div className="space-y-2">
+                                            {a.diag.espacos.map((it, i) => (
+                                              <div key={i} className="p-2.5 rounded-lg bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                  <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="font-mono font-black text-[11px] px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
+                                                      Célula {it.celula}
+                                                    </span>
+                                                    <span className="font-bold text-rose-700 text-xs">
+                                                      {it.tipoProblema}
+                                                    </span>
+                                                  </div>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      navigator.clipboard?.writeText(it.esperado).catch(() => {})
+                                                      showToast(`Nome correto copiado: "${it.esperado}"`)
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition-colors cursor-pointer"
+                                                    title="Copiar nome correto do cabeçalho para colar na planilha"
+                                                  >
+                                                    <Copy className="w-3 h-3" />
+                                                    Copiar nome correto
+                                                  </button>
+                                                </div>
+
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-0.5">
+                                                  <div className="p-2 rounded bg-rose-50/70 border border-rose-200/80">
+                                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-700 mb-0.5">
+                                                      Como está na sua planilha (errado)
+                                                    </span>
+                                                    <div className="text-rose-950">
+                                                      {renderTextoComEspacosDestacados(it.encontradoRaw, it.esperado)}
+                                                    </div>
+                                                  </div>
+                                                  <div className="p-2 rounded bg-emerald-50/70 border border-emerald-200/80">
+                                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-0.5">
+                                                      Como deve ficar (correto)
+                                                    </span>
+                                                    <div className="font-mono text-xs font-bold text-emerald-950 break-all">
+                                                      "{it.esperado}"
+                                                    </div>
+                                                  </div>
+                                                </div>
+
+                                                <p className="text-[11px] text-slate-600 pt-0.5">
+                                                  <strong className="text-slate-800">Como corrigir:</strong> {it.instrucao}
+                                                </p>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )}
+
                                       {a.diag.faltando.length > 0 && (
                                         <div>
                                           <h5 className="font-bold text-rose-700 uppercase tracking-wider text-[11px] mb-1.5 flex items-center gap-1">
