@@ -159,7 +159,7 @@ export function checkCheckpointCompleto(dados: any, isShopee: boolean = true) {
     }
     if (processos.includes('Line Haul')) {
       const percursos = dados?.percursos_line_haul || []
-      const percursosOk = percursos.length > 0 && percursos.every((p: any) => 
+      const percursosOk = percursos.length > 0 && percursos.every((p: any) =>
         p.cnpj_hub_shopee && p.cidade_origem && p.cnpj_recebedor && p.endereco_destino
       )
       if (!percursosOk) {
@@ -237,7 +237,7 @@ export const api = {
       .ilike('login', cleanLogin)
       .eq('senha', cleanSenha)
       .eq('ativo', true)
-    
+
     if (error) throw error
     if (!data || data.length === 0) return null
     const user = data[0]
@@ -267,8 +267,8 @@ export const api = {
     // Cliente "legado" por implantação (login termina em @mantran)
     if (loginLower.endsWith('@mantran') && (user.perfil === 'Usuario' || user.perfil === 'Cliente')) {
       const clienteImpl = await api.getImplantacaoForLoggedCliente(user.nome || user.login).catch(() => null)
-      return { 
-        ...user, 
+      return {
+        ...user,
         perfil: 'Cliente',
         implantacao_id: clienteImpl?.id || null
       }
@@ -280,7 +280,7 @@ export const api = {
   // --- Acesso de contatos ao portal (função serverless /api/acesso-contato) ---
   // Lê a resposta com segurança: se a rota não existir neste ambiente (ex.: `npm run dev`),
   // o corpo vem vazio/HTML e não deve quebrar com "Unexpected end of JSON input".
-  async _postAcessoContato(payload: Record<string, unknown>): Promise<{ ok: boolean; erro?: string; [k: string]: any }> {
+  async _postAcessoContato(payload: Record<string, unknown>): Promise<{ ok: boolean; erro?: string;[k: string]: any }> {
     let resp: Response
     try {
       resp = await fetch('/api/acesso-contato', {
@@ -400,9 +400,9 @@ export const api = {
         )
       `)
       .order('nome_base', { ascending: true })
-    
+
     if (error) throw error
-    
+
     return (data || []).map((b: any) => ({
       id: b.id,
       nome_base: b.nome_base,
@@ -445,7 +445,7 @@ export const api = {
     const { count, error } = await supabase
       .from('bases')
       .select('*', { count: 'exact', head: true })
-    
+
     if (error) throw error
     return count || 0
   },
@@ -454,7 +454,7 @@ export const api = {
     const { error } = await supabase
       .from('bases')
       .insert(basesArray)
-    
+
     if (error) throw error
   },
 
@@ -464,7 +464,7 @@ export const api = {
       .select('*')
       .eq('nome_base', nomeBase)
       .single()
-    
+
     if (error) throw error
     return data
   },
@@ -474,14 +474,14 @@ export const api = {
       .from('bases')
       .update(updates)
       .eq('id', baseId)
-    
+
     if (error) throw error
   },
 
   // --- Clientes ---
-  async insertCliente(cliente: { 
-    nome_empresa: string, 
-    tipo: string, 
+  async insertCliente(cliente: {
+    nome_empresa: string,
+    tipo: string,
     possui_aditivo: boolean,
     arquivo_aditivo_nome?: string | null,
     arquivo_aditivo_base64?: string | null,
@@ -492,7 +492,7 @@ export const api = {
       .insert(cliente)
       .select()
       .single()
-    
+
     if (error) throw error
     return data
   },
@@ -508,7 +508,7 @@ export const api = {
       .from('clientes')
       .update(limpo)
       .eq('id', clienteId)
-    
+
     if (error) throw error
   },
 
@@ -566,7 +566,7 @@ export const api = {
                 .from('clientes')
                 .update({ processos_shopee: processos })
                 .eq('id', clienteId)
-            } catch {}
+            } catch { }
           }
         }
       } catch (err) {
@@ -651,7 +651,7 @@ export const api = {
       .from('clientes')
       .delete()
       .eq('id', clienteId)
-    
+
     if (error) throw error
   },
 
@@ -666,7 +666,7 @@ export const api = {
         const u = JSON.parse(stored)
         usuarioExecutor = u.nome || u.login || 'Administrador'
       }
-    } catch {}
+    } catch { }
 
     // 1. Coletar dados do cliente atual
     const { data: cliente } = await supabase
@@ -828,7 +828,7 @@ export const api = {
       .from('usuarios_gpo')
       .select('*')
       .eq('cliente_id', clienteId)
-    
+
     if (error) throw error
     return data || []
   },
@@ -837,7 +837,7 @@ export const api = {
     const { error } = await supabase
       .from('usuarios_gpo')
       .insert(usuario)
-    
+
     if (error) throw error
   },
 
@@ -846,7 +846,7 @@ export const api = {
       .from('usuarios_gpo')
       .update(updates)
       .eq('cliente_id', clienteId)
-    
+
     if (error) throw error
   },
 
@@ -855,7 +855,7 @@ export const api = {
       .from('usuarios_gpo')
       .delete()
       .eq('cliente_id', clienteId)
-    
+
     if (error) throw error
   },
 
@@ -865,7 +865,7 @@ export const api = {
       .from('modulos')
       .delete()
       .eq('cliente_id', clienteId)
-    
+
     if (error) throw error
   },
 
@@ -875,7 +875,7 @@ export const api = {
       .from('projetos')
       .select('*')
       .eq('status', 'Em Andamento')
-    
+
     if (error) throw error
     return data || []
   },
@@ -885,7 +885,7 @@ export const api = {
       .from('projeto_colunas')
       .select('*')
       .limit(1000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -895,7 +895,7 @@ export const api = {
       .from('projeto_bases')
       .select('*')
       .limit(2000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -909,7 +909,7 @@ export const api = {
         .from('projeto_dados')
         .select('*')
         .range(from, from + pageSize - 1)
-      
+
       if (error) throw error
       if (!data || data.length === 0) break
       allData = allData.concat(data)
@@ -925,7 +925,7 @@ export const api = {
       .from('bases')
       .select('*')
       .limit(1000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -935,7 +935,7 @@ export const api = {
       .from('clientes')
       .select('*')
       .limit(1000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -945,7 +945,7 @@ export const api = {
       .from('leo_empresas')
       .select('*')
       .limit(1000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -960,9 +960,9 @@ export const api = {
         leo_modulos ( id, ativo, nome_modulo )
       `)
       .order('cd_empresa', { ascending: true })
-    
+
     if (error) throw error
-    
+
     return (data || []).map((e: any) => ({
       ...e,
       leo_usuarios: { items: e.leo_usuarios || [] },
@@ -970,13 +970,21 @@ export const api = {
     }))
   },
 
-  async insertLeoEmpresa(empresa: { cd_empresa: string, nome_empresa: string, ativo?: boolean }) {
+  async insertLeoEmpresa(empresa: { cd_empresa: string, nome_empresa: string, ativo?: boolean, grupo_dono?: string | null }) {
+    const payload: any = {
+      cd_empresa: empresa.cd_empresa,
+      nome_empresa: empresa.nome_empresa,
+      ativo: empresa.ativo ?? true,
+    }
+    if (empresa.grupo_dono && empresa.grupo_dono.trim()) {
+      payload.grupo_dono = empresa.grupo_dono.trim()
+    }
     const { data, error } = await supabase
       .from('leo_empresas')
-      .insert({ ...empresa, ativo: empresa.ativo ?? true })
+      .insert(payload)
       .select()
       .single()
-    
+
     if (error) throw error
     return data
   },
@@ -986,7 +994,59 @@ export const api = {
       .from('leo_empresas')
       .update(updates)
       .eq('id', id)
-    
+
+    if (error) {
+      if (String(error.message || '').includes('grupo_dono')) {
+        throw new Error('A coluna "grupo_dono" ainda não existe na tabela leo_empresas. Execute o script SQL de atualização no Supabase.')
+      }
+      throw error
+    }
+  },
+
+  async vincularGrupoLeoEmpresas(params: {
+    nomeGrupo: string
+    empresaIds: string[]
+    removerIds?: string[]
+  }) {
+    const nomeLimpo = params.nomeGrupo.trim()
+    if (!nomeLimpo) {
+      throw new Error('Informe o nome do Dono / Grupo.')
+    }
+
+    const removerIds = (params.removerIds || []).filter(id => !params.empresaIds.includes(id))
+
+    if (removerIds.length > 0) {
+      const { error: errRem } = await supabase
+        .from('leo_empresas')
+        .update({ grupo_dono: null })
+        .in('id', removerIds)
+      if (errRem) {
+        if (String(errRem.message || '').includes('grupo_dono')) {
+          throw new Error('A coluna "grupo_dono" ainda não existe na tabela leo_empresas. Execute o script SQL no Supabase primeiro.')
+        }
+        throw errRem
+      }
+    }
+
+    if (params.empresaIds.length > 0) {
+      const { error: errAdd } = await supabase
+        .from('leo_empresas')
+        .update({ grupo_dono: nomeLimpo })
+        .in('id', params.empresaIds)
+      if (errAdd) {
+        if (String(errAdd.message || '').includes('grupo_dono')) {
+          throw new Error('A coluna "grupo_dono" ainda não existe na tabela leo_empresas. Execute o script SQL no Supabase primeiro.')
+        }
+        throw errAdd
+      }
+    }
+  },
+
+  async desvincularGrupoLeoEmpresas(nomeGrupo: string) {
+    const { error } = await supabase
+      .from('leo_empresas')
+      .update({ grupo_dono: null })
+      .eq('grupo_dono', nomeGrupo)
     if (error) throw error
   },
 
@@ -995,7 +1055,7 @@ export const api = {
       .from('leo_empresas')
       .delete()
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1003,7 +1063,7 @@ export const api = {
     const { error } = await supabase
       .from('leo_usuarios')
       .insert(usuario)
-    
+
     if (error) throw error
   },
 
@@ -1012,7 +1072,7 @@ export const api = {
       .from('leo_usuarios')
       .select('*')
       .eq('leo_empresa_id', empresaId)
-    
+
     if (error) throw error
     return data || []
   },
@@ -1022,7 +1082,7 @@ export const api = {
       .from('leo_usuarios')
       .delete()
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1033,7 +1093,7 @@ export const api = {
     const { error } = await supabase
       .from('leo_modulos')
       .insert({ ...resto, leo_empresa_id: empresa_id })
-    
+
     if (error) throw error
   },
 
@@ -1042,7 +1102,7 @@ export const api = {
       .from('leo_modulos')
       .select('*')
       .eq('leo_empresa_id', empresaId)
-    
+
     if (error) throw error
     return data || []
   },
@@ -1052,7 +1112,7 @@ export const api = {
       .from('modulos_mantran')
       .select('*')
       .limit(1000)
-    
+
     if (error) throw error
     return data || []
   },
@@ -1083,7 +1143,7 @@ export const api = {
       .from('modulos')
       .insert(payload)
       .select()
-    
+
     if (error) throw error
     return data || []
   },
@@ -1093,7 +1153,7 @@ export const api = {
       .from('leo_modulos')
       .delete()
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1104,7 +1164,7 @@ export const api = {
       .select('*')
       .eq('id', projetoId)
       .single()
-    
+
     if (error) throw error
     return data
   },
@@ -1115,7 +1175,7 @@ export const api = {
       .select('*')
       .eq('projeto_id', projetoId)
       .order('ordem', { ascending: true })
-    
+
     if (error) throw error
     return data || []
   },
@@ -1125,13 +1185,13 @@ export const api = {
       .from('projetos')
       .update(updates)
       .eq('id', projetoId)
-    
+
     if (error) throw error
   },
 
   async updateProjetoColunas(
-    projetoId: string, 
-    colunas: { id?: string, isNew?: boolean, nome: string, tipo: string, ordem: number, indicador_conclusao: boolean }[], 
+    projetoId: string,
+    colunas: { id?: string, isNew?: boolean, nome: string, tipo: string, ordem: number, indicador_conclusao: boolean }[],
     removedColumnIds: string[]
   ) {
     // 1. Delete removed columns and their data
@@ -1182,7 +1242,7 @@ export const api = {
       .from('projeto_bases')
       .select('base_id, bases(nome_base, clientes(nome_empresa))')
       .eq('projeto_id', projetoId)
-    
+
     if (error) throw error
     return data || []
   },
@@ -1192,7 +1252,7 @@ export const api = {
       .from('projeto_dados')
       .select('*')
       .eq('projeto_id', projetoId)
-    
+
     if (error) throw error
     return data || []
   },
@@ -1201,7 +1261,7 @@ export const api = {
     const { error } = await supabase
       .from('projeto_dados')
       .upsert(dado, { onConflict: 'projeto_id, base_id, coluna_id' })
-    
+
     if (error) throw error
   },
 
@@ -1211,7 +1271,7 @@ export const api = {
       .from('bases')
       .select('id, nome_base, clientes ( nome_empresa, tipo )')
       .order('nome_base', { ascending: true })
-    
+
     if (error) throw error
     return data || []
   },
@@ -1222,7 +1282,7 @@ export const api = {
       .delete()
       .eq('projeto_id', projetoId)
       .eq('base_id', baseId)
-    
+
     if (error) throw error
   },
 
@@ -1232,7 +1292,7 @@ export const api = {
       .delete()
       .eq('projeto_id', projetoId)
       .eq('base_id', baseId)
-    
+
     if (error) throw error
   },
 
@@ -1240,7 +1300,7 @@ export const api = {
     const { error } = await supabase
       .from('projeto_bases')
       .insert(rows)
-    
+
     if (error) throw error
   },
 
@@ -1257,7 +1317,7 @@ export const api = {
         implantacao_historico ( id, data_hora, texto, usuario_nome, created_at )
       `)
       .order('created_at', { ascending: false })
-    
+
     if (error) throw error
     return (data || []).map((imp: any) => {
       const isLeo = imp.clientes?.tipo === 'LEO_MADEIRAS' || imp.bases?.nome_base === 'dbMantranLeo012'
@@ -1281,9 +1341,9 @@ export const api = {
       `)
       .eq('id', id)
       .single()
-    
+
     if (error) throw error
-    
+
     // Sort etapas by ordem
     if (data && data.implantacao_etapas) {
       data.implantacao_etapas.sort((a: any, b: any) => a.ordem - b.ordem)
@@ -1317,7 +1377,7 @@ export const api = {
       })
       .select()
       .single()
-    
+
     if (error) throw error
     return {
       ...data,
@@ -1330,7 +1390,7 @@ export const api = {
       .from('implantacoes')
       .update({ ...updates, updated_at: new Date().toISOString() })
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1339,7 +1399,7 @@ export const api = {
       .from('implantacao_etapas')
       .insert(etapas)
       .select('id, implantacao_id, nome_etapa, valor, ordem')
-    
+
     if (error) throw error
     return data || []
   },
@@ -1351,7 +1411,7 @@ export const api = {
       .eq('id', etapaId)
       .select('id, implantacao_id, nome_etapa, valor')
       .maybeSingle()
-    
+
     if (error) throw error
 
     if (
@@ -1369,7 +1429,7 @@ export const api = {
       .from('implantacao_etapas')
       .delete()
       .in('id', ids)
-    
+
     if (error) throw error
   },
 
@@ -1747,7 +1807,7 @@ export const api = {
           await supabase.from('modulos').insert([
             { cliente_id: clienteId, nome_modulo: 'MantranWeb', ativo: true }
           ])
-        } catch (_) {}
+        } catch (_) { }
       }
     } else {
       try {
@@ -1755,13 +1815,13 @@ export const api = {
           .delete()
           .eq('cliente_id', clienteId)
           .eq('nome_modulo', 'MantranWeb')
-      } catch (_) {}
+      } catch (_) { }
     }
 
     // Tenta atualizar também na tabela clientes caso a coluna exista
     try {
       await supabase.from('clientes').update({ mantran_web: ativo }).eq('id', clienteId)
-    } catch (_) {}
+    } catch (_) { }
   },
 
   async updateImplantacaoStatus(id: string, status: string) {
@@ -1769,7 +1829,7 @@ export const api = {
       .from('implantacoes')
       .update({ status, updated_at: new Date().toISOString() })
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1778,7 +1838,7 @@ export const api = {
       .from('implantacoes')
       .delete()
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1789,7 +1849,7 @@ export const api = {
       .select('*')
       .eq('implantacao_id', implantacaoId)
       .order('data_hora', { ascending: false })
-    
+
     if (error) throw error
     return data || []
   },
@@ -1806,7 +1866,7 @@ export const api = {
       .insert(entry)
       .select()
       .single()
-    
+
     if (error) throw error
     return data
   },
@@ -1816,7 +1876,7 @@ export const api = {
       .from('implantacao_historico')
       .delete()
       .eq('id', id)
-    
+
     if (error) throw error
   },
 
@@ -1827,7 +1887,7 @@ export const api = {
       .select('*')
       .eq('implantacao_id', implantacaoId)
       .maybeSingle()
-    
+
     if (error) throw error
     return data
   },
@@ -1865,7 +1925,7 @@ export const api = {
       ...dados,
       agendamentos_etapas: dados?.agendamentos_etapas || existing?.dados?.agendamentos_etapas || undefined
     }
-    
+
     let result: any = null
     if (existing) {
       const { data, error } = await supabase
@@ -2012,10 +2072,10 @@ export const api = {
       // 5. Inserir Notificação para a equipe do sistema
       try {
         const nomeEmpresa = impInfo?.nome_empresa || 'Cliente'
-        const tituloNotif = isReallyConcluido 
-          ? `🎉 Checkpoint Concluído!` 
+        const tituloNotif = isReallyConcluido
+          ? `🎉 Checkpoint Concluído!`
           : `📝 Checkpoint Preenchido`
-        
+
         const msgNotif = isReallyConcluido
           ? `O cliente "${nomeEmpresa}" completou 100% do Checkpoint e enviou todas as informações e arquivos.`
           : `O cliente "${nomeEmpresa}" preencheu e salvou informações no Checkpoint (${respondidas.length} itens respondidos).`
@@ -2044,7 +2104,7 @@ export const api = {
     // 6. Update cliente possui_aditivo if aditivo is attached or confirmed
     try {
       const temAditivo = !!(
-        dados?.cst_config?.arquivo_aditivo_base64 || 
+        dados?.cst_config?.arquivo_aditivo_base64 ||
         (dados?.cst_config?.habilitar_cst && dados?.cst_config?.arquivo_aditivo_nome)
       )
 
@@ -2094,11 +2154,11 @@ export const api = {
             .eq('id', implantacaoId)
             .single()
           nomeBase = (impWithBase?.bases as any)?.nome_base || impWithBase?.base_id || ''
-        } catch {}
+        } catch { }
 
         const baseDigits = (nomeBase || '').replace(/\D/g, '')
-        const senhaPadrao = baseDigits 
-          ? `${baseDigits}@Mantran` 
+        const senhaPadrao = baseDigits
+          ? `${baseDigits}@Mantran`
           : `${(impInfo?.nome_empresa || 'Cliente').replace(/\s+/g, '')}@Mantran`
 
         // Consultar usuários já existentes em usuarios_gpo
@@ -2260,7 +2320,7 @@ export const api = {
       .eq('perfil', 'Suporte')
       .eq('ativo', true)
       .order('nome', { ascending: true })
-    
+
     if (error) throw error
     return data || []
   },
@@ -2269,7 +2329,7 @@ export const api = {
   async getUsuarioClienteByEmpresa(nomeEmpresa: string) {
     const cleanNome = (nomeEmpresa || '').trim().toLowerCase()
     const expectedLogin = `${cleanNome}@mantran`
-    
+
     const { data, error } = await supabase
       .from('usuario')
       .select('*')
@@ -2284,9 +2344,9 @@ export const api = {
       // Ignora quem se cadastrou sozinho (email_pessoal): não é o acesso da implantação
       if (u.email_pessoal) return false
       return (isClientLogin || u.perfil === 'Cliente') && (
-        uNome === cleanNome || 
-        uLogin === expectedLogin || 
-        uLogin.startsWith(cleanNome) || 
+        uNome === cleanNome ||
+        uLogin === expectedLogin ||
+        uLogin.startsWith(cleanNome) ||
         cleanNome.startsWith(uNome)
       )
     })
@@ -2396,7 +2456,7 @@ export const api = {
         .select('*')
         .order('created_at', { ascending: false })
         .limit(limit)
-      
+
       if (error) {
         console.warn('Aviso ao buscar notificações:', error.message)
         return []
@@ -2414,7 +2474,7 @@ export const api = {
         .from('notificacoes')
         .select('*', { count: 'exact', head: true })
         .eq('lida', false)
-      
+
       if (error) return 0
       return count || 0
     } catch {
@@ -2575,7 +2635,7 @@ export const api = {
     try {
       const raw = localStorage.getItem('@Mantran:rh_datas_admissao')
       if (raw) localAdmissoes = JSON.parse(raw)
-    } catch {}
+    } catch { }
     return (data || []).map((u: any) => ({
       ...u,
       data_admissao: u.data_admissao ?? localAdmissoes[u.id] ?? null
@@ -2728,7 +2788,7 @@ export const api = {
         if (payload.data_admissao) map[id] = payload.data_admissao
         else delete map[id]
         localStorage.setItem('@Mantran:rh_datas_admissao', JSON.stringify(map))
-      } catch {}
+      } catch { }
     }
     if (payload.email_corporativo !== undefined) {
       updateData.email_corporativo = payload.email_corporativo ? payload.email_corporativo.trim() : null
@@ -2882,11 +2942,11 @@ export const api = {
       ...row,
       valor_setup: Number(row.valor_setup) || 0,
       valor_mensalidade: Number(row.valor_mensalidade) || 0,
-      modulos_interesse: Array.isArray(row.modulos_interesse) 
-        ? row.modulos_interesse 
+      modulos_interesse: Array.isArray(row.modulos_interesse)
+        ? row.modulos_interesse
         : typeof row.modulos_interesse === 'string'
-        ? JSON.parse(row.modulos_interesse || '[]')
-        : []
+          ? JSON.parse(row.modulos_interesse || '[]')
+          : []
     }))
   },
 
@@ -3021,7 +3081,7 @@ export const api = {
       .from('comercial_metas')
       .select('id')
       .eq('mes_ano', payload.mes_ano)
-    
+
     if (payload.vendedor_id) {
       query = query.eq('vendedor_id', payload.vendedor_id)
     } else {
@@ -3696,7 +3756,7 @@ export const api = {
         .eq('id', id)
 
       if (error) throw error
-    } catch {}
+    } catch { }
 
     const local = localStorage.getItem(`@Mantran:rh_escala_fim_ano_${anoRef}`)
     if (local) {
@@ -3721,7 +3781,7 @@ export const api = {
         }
         return parsed
       }
-    } catch {}
+    } catch { }
 
     return {
       ano: anoRef,
@@ -3742,7 +3802,7 @@ export const api = {
       if (typeof window !== 'undefined') {
         localStorage.setItem(chave, JSON.stringify(config))
       }
-    } catch {}
+    } catch { }
   },
 
   // --- RH: Plantões de Final de Semana (Técnicos) ---
@@ -3808,9 +3868,9 @@ export const api = {
   },
 
   async updateStatusPagamentoPlantao(
-    id: string, 
-    statusPagamento: 'Pendente' | 'Aprovado' | 'Pago', 
-    valorPlantao?: number | null, 
+    id: string,
+    statusPagamento: 'Pendente' | 'Aprovado' | 'Pago',
+    valorPlantao?: number | null,
     observacoes?: string
   ): Promise<boolean> {
     const updatePayload: any = {
@@ -4247,7 +4307,7 @@ export const api = {
       supabase
         .from(tabela)
         .upsert({ id: sqlRes.item.id, nome: sqlRes.item.nome || nomeLimpo, ativo: true }, { onConflict: 'id' })
-        .then(() => {}, () => {})
+        .then(() => { }, () => { })
       return sqlRes.item
     }
     const { data, error } = await supabase.from(tabela).insert({ nome: nomeLimpo }).select('*').single()
@@ -4265,7 +4325,7 @@ export const api = {
     })
     const supaPromise = supabase.from(tabela).delete().eq('id', id)
     if (sqlRes?.ok) {
-      supaPromise.then(() => {}, () => {})
+      supaPromise.then(() => { }, () => { })
       return true
     }
     const { error } = await supaPromise
@@ -4536,7 +4596,7 @@ export const api = {
         const raw = typeof window !== 'undefined' ? localStorage.getItem('@Mantran:ticket_data_implantacao') : null
         const map = raw ? JSON.parse(raw) : {}
         if (id in map) dataImpl = map[id]
-      } catch {}
+      } catch { }
     }
     const custSupa = (ticket as any)?.customizacoes_itens !== undefined
       ? parseCust((ticket as any).customizacoes_itens)
@@ -4581,7 +4641,7 @@ export const api = {
           tags: t.tags || null,
           lido: t.lido ?? false
         }, { onConflict: 'id' })
-        .then(() => {}, () => {})
+        .then(() => { }, () => { })
       return resSql.ticket
     }
     const { data, error } = await supabase
@@ -4625,7 +4685,7 @@ export const api = {
           map[id] = updates.data_implantacao || null
           localStorage.setItem('@Mantran:ticket_data_implantacao', JSON.stringify(map))
         }
-      } catch {}
+      } catch { }
     }
     if (updates.customizacoes_itens !== undefined) {
       try {
@@ -4635,7 +4695,7 @@ export const api = {
           map[id] = updates.customizacoes_itens || []
           localStorage.setItem('@Mantran:ticket_customizacoes_itens', JSON.stringify(map))
         }
-      } catch {}
+      } catch { }
     }
 
     const sqlRes = await this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates } })
@@ -4646,7 +4706,7 @@ export const api = {
 
     if (sqlRes?.ok) {
       // Já persistido no SQL Server; espelha no Supabase em segundo plano sem travar a UI
-      supaPromise.then(() => {}, () => {})
+      supaPromise.then(() => { }, () => { })
       return true
     }
 
@@ -4669,7 +4729,7 @@ export const api = {
 
   // Marca o ticket como lido (deixa de aparecer como "Novo")
   async marcarTicketLido(id: string): Promise<boolean> {
-    this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates: { lido: true } } }).catch(() => {})
+    this._fetchTicketsSql('updateTicket', { method: 'POST', body: { action: 'updateTicket', id, updates: { lido: true } } }).catch(() => { })
     const { error } = await supabase
       .from('tickets')
       .update({ lido: true })
@@ -4682,7 +4742,7 @@ export const api = {
     const sqlRes = await this._fetchTicketsSql('deleteTicket', { method: 'POST', body: { action: 'deleteTicket', id } })
     const supaPromise = supabase.from('tickets').delete().eq('id', id)
     if (sqlRes?.ok) {
-      supaPromise.then(() => {}, () => {})
+      supaPromise.then(() => { }, () => { })
       return true
     }
     const { error } = await supaPromise
@@ -4850,7 +4910,7 @@ export const api = {
     this._fetchTicketsSql('addMensagem', {
       method: 'POST',
       body: { action: 'addMensagem', payload: { ...payload, id: data.id } }
-    }).catch(() => {})
+    }).catch(() => { })
 
     return data
   },
@@ -4944,7 +5004,7 @@ export const api = {
           grupo_id: c.grupo_id || null,
           ve_todos_empresa: c.ve_todos_empresa || false
         }, { onConflict: 'id' })
-        .then(() => {}, () => {})
+        .then(() => { }, () => { })
       return resSql.contato
     }
     const { data, error } = await supabase
@@ -5578,14 +5638,14 @@ export const api = {
 
     const convidadosAnalista = analista.id
       ? [
-          {
-            usuario_id: analista.id,
-            usuario_nome: analista.nome,
-            usuario_email: analista.email,
-            organizador: true,
-            antecedencia_min: 30
-          }
-        ]
+        {
+          usuario_id: analista.id,
+          usuario_nome: analista.nome,
+          usuario_email: analista.email,
+          organizador: true,
+          antecedencia_min: 30
+        }
+      ]
       : []
 
     let eventoCalendarioId: string | null = agendamentoAnterior?.evento_calendario_id || null
@@ -5953,12 +6013,12 @@ export const api = {
 
       const convidadosAnalista = analista.id
         ? [{
-            usuario_id: analista.id,
-            usuario_nome: analista.nome,
-            usuario_email: analista.email,
-            organizador: true,
-            antecedencia_min: 30
-          }]
+          usuario_id: analista.id,
+          usuario_nome: analista.nome,
+          usuario_email: analista.email,
+          organizador: true,
+          antecedencia_min: 30
+        }]
         : []
 
       const extrairYMDLocal = (d: Date) => {
@@ -6550,7 +6610,7 @@ export const api = {
           ordem: cat.ordem ?? (payload.ordem ?? 0),
           ativo: cat.ativo ?? true
         }, { onConflict: 'id' })
-        .then(() => {}, () => {})
+        .then(() => { }, () => { })
       return cat
     }
 
@@ -6582,7 +6642,7 @@ export const api = {
     if (payload.ativo !== undefined) patch.ativo = payload.ativo
 
     if (res) {
-      await supabase.from('faq_categorias').update(patch).eq('id', id).then(() => {}, () => {})
+      await supabase.from('faq_categorias').update(patch).eq('id', id).then(() => { }, () => { })
       return
     }
 
@@ -6597,7 +6657,7 @@ export const api = {
       body: { action: 'deleteCategoria', id }
     })
     if (res) {
-      await supabase.from('faq_categorias').delete().eq('id', id).then(() => {}, () => {})
+      await supabase.from('faq_categorias').delete().eq('id', id).then(() => { }, () => { })
       return
     }
 
@@ -6644,7 +6704,7 @@ export const api = {
           criado_por_nome: pr.criado_por_nome ?? (payload.criado_por_nome || null),
           ativo: pr.ativo ?? true
         }, { onConflict: 'id' })
-        .then(() => {}, () => {})
+        .then(() => { }, () => { })
       return { ...pr, botoes: parseFaqBotoes(pr.botoes) }
     }
 
@@ -6696,7 +6756,7 @@ export const api = {
     if (payload.botoes !== undefined) patch.botoes = bodyPayload.botoes
 
     if (res) {
-      await supabase.from('faq_procedimentos').update(patch).eq('id', id).then(() => {}, () => {})
+      await supabase.from('faq_procedimentos').update(patch).eq('id', id).then(() => { }, () => { })
       return
     }
 
@@ -6711,7 +6771,7 @@ export const api = {
       body: { action: 'deleteProcedimento', id }
     })
     if (res) {
-      await supabase.from('faq_procedimentos').delete().eq('id', id).then(() => {}, () => {})
+      await supabase.from('faq_procedimentos').delete().eq('id', id).then(() => { }, () => { })
       return
     }
 
@@ -6744,7 +6804,7 @@ export const api = {
     }
 
     if (res) {
-      await gravarNoSupabase().catch(() => {})
+      await gravarNoSupabase().catch(() => { })
       return
     }
 
@@ -6823,7 +6883,7 @@ export const api = {
     // Colunas modulos/secao ainda não criadas no banco: grava sem elas
     if (error && /modulos?|secao/i.test(error.message || '')) {
       console.warn('Colunas modulos/secao ausentes em academia_videos. Execute scripts/adicionar_modulo_secao_academia.sql')
-      ;({ data, error } = await supabase.from('academia_videos').insert(base).select('*').single())
+        ; ({ data, error } = await supabase.from('academia_videos').insert(base).select('*').single())
     }
     if (error) throw error
     return normalizarAcademiaVideo(data)
@@ -6851,7 +6911,7 @@ export const api = {
     // Colunas modulos/secao ainda não criadas no banco: grava sem elas
     if (error && /modulos?|secao/i.test(error.message || '')) {
       console.warn('Colunas modulos/secao ausentes em academia_videos. Execute scripts/adicionar_modulo_secao_academia.sql')
-      ;({ error } = await supabase.from('academia_videos').update(patch).eq('id', id))
+        ; ({ error } = await supabase.from('academia_videos').update(patch).eq('id', id))
     }
     if (error) throw error
   },
@@ -6908,8 +6968,8 @@ export const api = {
         supabase.from('modulos').select('nome_modulo, ativo').in('cliente_id', ids),
         supabase.from('clientes').select('id, tipo').in('id', ids)
       ])
-      ;(mods || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
-      ;(clis || []).forEach((c: any) => { if (String(c.tipo || '').toUpperCase() === 'SHOPEE') nomes.add('Shopee') })
+        ; (mods || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
+        ; (clis || []).forEach((c: any) => { if (String(c.tipo || '').toUpperCase() === 'SHOPEE') nomes.add('Shopee') })
     } catch (e) {
       console.warn('Academia: erro ao ler módulos contratados:', e)
     }
@@ -6937,9 +6997,9 @@ export const api = {
         return {}
       }
       const mapa: Record<string, { assistido: boolean; progresso_pct: number }> = {}
-      ;(data || []).forEach((r: any) => {
-        mapa[r.video_id] = { assistido: !!r.assistido, progresso_pct: Number(r.progresso_pct) || 0 }
-      })
+        ; (data || []).forEach((r: any) => {
+          mapa[r.video_id] = { assistido: !!r.assistido, progresso_pct: Number(r.progresso_pct) || 0 }
+        })
       return mapa
     } catch {
       return {}
@@ -6998,7 +7058,7 @@ export const api = {
   ): Promise<{ sucesso: boolean; banco: boolean }> {
     const local = getLocalEmpresaVinculos()
     const todosAlvos = [empresa, ...vinculadas]
-    
+
     // Se não há vinculadas, remove a empresa do seu vínculo
     if (vinculadas.length === 0) {
       const itemAtual = local.find(i => i.empresa_chave === empresa.chave)
@@ -7055,7 +7115,7 @@ export const api = {
       if (antigoGrupoId && antigoGrupoId !== grupoId) {
         await supabase.from('empresa_vinculos').delete().eq('grupo_id', antigoGrupoId)
       }
-      
+
       const chavesArray = Array.from(chavesTodos)
       await supabase.from('empresa_vinculos').delete().in('empresa_chave', chavesArray)
       const { error: errInsert } = await supabase.from('empresa_vinculos').insert(
@@ -7079,7 +7139,7 @@ export const api = {
     const local = getLocalEmpresaVinculos()
     const item = local.find(i => i.empresa_chave === empresaChave)
     if (!item) return true
-    
+
     let novoLocal = local.filter(i => i.empresa_chave !== empresaChave)
     const restantes = novoLocal.filter(i => i.grupo_id === item.grupo_id)
     if (restantes.length <= 1) {
@@ -7092,7 +7152,7 @@ export const api = {
       if (restantes.length <= 1) {
         await supabase.from('empresa_vinculos').delete().eq('grupo_id', item.grupo_id)
       }
-    } catch {}
+    } catch { }
     return true
   }
 }
@@ -7548,7 +7608,7 @@ function saveLocalEmpresaVinculos(items: EmpresaVinculoItem[]) {
     if (typeof window !== 'undefined') {
       localStorage.setItem(STORAGE_KEY_EMPRESA_VINCULOS, JSON.stringify(items))
     }
-  } catch {}
+  } catch { }
 }
 
 export interface EscalaFimAno {
