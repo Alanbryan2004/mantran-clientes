@@ -501,7 +501,7 @@ export function JuntarPlanilhas() {
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-              Une as planilhas exportadas por operação num único arquivo para importação no Mantran com conferência célula a célula.
+              Une as planilhas exportadas por operação num único arquivo para importação na Shopee com conferência célula a célula.
             </p>
           </div>
         </div>
@@ -1041,7 +1041,7 @@ export function JuntarPlanilhas() {
                   Valide os dados antes de disponibilizar a planilha!
                 </h4>
                 <p>
-                  A leitura e a junção das planilhas foram concluídas. Para garantir a precisão operacional e financeira do processo, confira atentamente as informações antes de baixar a planilha e importá-la no Mantran.
+                  A leitura e a junção das planilhas foram concluídas. Para garantir a precisão operacional e financeira do processo, confira atentamente as informações antes de baixar a planilha e importá-la na Shopee.
                 </p>
               </div>
 
