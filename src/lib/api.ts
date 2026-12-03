@@ -5362,6 +5362,146 @@ export const api = {
       .sort((a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime())
   },
 
+  // Retorna todos os períodos/dias bloqueados para agendamento de Implantação/Treinamento:
+  // 1) Eventos do Calendário com tipo = 'bloqueio' (Toda a Empresa ou Analista específico)
+  // 2) Escala de Fim de Ano do RH (semana de descanso do Analista Responsável: Natal ou Ano Novo)
+  // 3) Férias, Day Off e Faltas/Atestados do Analista Responsável no RH
+  async getDiasBloqueadosAgendamento(
+    analistaId?: string | null,
+    analistaNome?: string | null
+  ): Promise<Array<{ inicio: string; fim: string; motivo: string; tipo: 'empresa' | 'analista' }>> {
+    const toLocalYmd = (iso?: string | null): string | null => {
+      if (!iso) return null
+      if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso
+      const d = new Date(iso)
+      if (isNaN(d.getTime())) return null
+      const pad = (n: number) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    }
+    const normNome = (s?: string | null) =>
+      (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+
+    const aIdLower = (analistaId || '').trim().toLowerCase()
+    const aNomeNorm = normNome(analistaNome)
+    const matchAnalista = (uid?: string | null, unome?: string | null) => {
+      if (aIdLower && uid && uid.trim().toLowerCase() === aIdLower) return true
+      if (aNomeNorm && unome && normNome(unome) === aNomeNorm) return true
+      return false
+    }
+
+    const anoAtual = new Date().getFullYear()
+    const anosEscala = [anoAtual - 1, anoAtual, anoAtual + 1]
+
+    const [
+      resBloqueiosCal,
+      feriasList,
+      dayOffList,
+      faltasList,
+      ...escalasFimAnoAnos
+    ] = await Promise.all([
+      supabase
+        .from('calendario_eventos')
+        .select('id, titulo, local, inicio, fim, dia_inteiro, criado_por_id, calendario_convidados(usuario_id, organizador)')
+        .eq('tipo', 'bloqueio')
+        .then(r => r.data || [], () => [] as any[]),
+      aIdLower || aNomeNorm ? this.getSolicitacoesFerias(analistaId || undefined).catch(() => []) : Promise.resolve([]),
+      aIdLower || aNomeNorm ? this.getDayOff(analistaId || undefined).catch(() => []) : Promise.resolve([]),
+      aIdLower || aNomeNorm ? this.getFaltasEAtestados(analistaId || undefined).catch(() => []) : Promise.resolve([]),
+      ...(aIdLower || aNomeNorm ? anosEscala.map(ano => this.getEscalaFimAno(ano).catch(() => [])) : [])
+    ])
+
+    const bloqueios: Array<{ inicio: string; fim: string; motivo: string; tipo: 'empresa' | 'analista' }> = []
+
+    // 1. Bloqueios do Calendário (tipo = 'bloqueio')
+    for (const ev of (resBloqueiosCal as any[])) {
+      const ini = toLocalYmd(ev.inicio)
+      const fim = toLocalYmd(ev.fim) || ini
+      if (!ini || !fim) continue
+      const escopoLocal = String(ev.local || '').trim().toUpperCase()
+      const convidados: Array<{ usuario_id?: string; organizador?: boolean }> = ev.calendario_convidados || []
+
+      if (escopoLocal === 'INDIVIDUAL') {
+        if (!aIdLower) continue
+        const idsAlvo = convidados.map(c => String(c.usuario_id || '').trim().toLowerCase()).filter(Boolean)
+        if (idsAlvo.includes(aIdLower)) {
+          bloqueios.push({
+            inicio: ini,
+            fim: fim >= ini ? fim : ini,
+            motivo: ev.titulo ? `Analista indisponível: ${ev.titulo}` : 'Analista indisponível',
+            tipo: 'analista'
+          })
+        }
+      } else {
+        // Bloqueio geral da Empresa (ex: Confraternização, Emenda de feriado, etc.)
+        bloqueios.push({
+          inicio: ini,
+          fim: fim >= ini ? fim : ini,
+          motivo: ev.titulo ? `Sem expediente: ${ev.titulo}` : 'Empresa sem expediente',
+          tipo: 'empresa'
+        })
+      }
+    }
+
+    // 2. Escala de Fim de Ano do Analista (Natal x Ano Novo — bloqueia a semana de descanso dele)
+    if (aIdLower || aNomeNorm) {
+      anosEscala.forEach((ano, idx) => {
+        const lista = (escalasFimAnoAnos[idx] || []) as EscalaFimAno[]
+        const escalaUser = lista.find(e => matchAnalista(e.usuario_id, e.usuario_nome))
+        if (!escalaUser) return
+        const cfg = this.getConfigEscalaFimAno(ano)
+        if (escalaUser.turma === 'natal' && cfg.data_ano_novo_inicio && cfg.data_ano_novo_fim) {
+          // Turma Natal trabalha no Natal e DESCANSA na semana do Ano Novo
+          bloqueios.push({
+            inicio: cfg.data_ano_novo_inicio,
+            fim: cfg.data_ano_novo_fim,
+            motivo: 'Analista em descanso de Fim de Ano (Ano Novo)',
+            tipo: 'analista'
+          })
+        } else if (escalaUser.turma === 'ano_novo' && cfg.data_natal_inicio && cfg.data_natal_fim) {
+          // Turma Ano Novo DESCANSA na semana do Natal e trabalha no Ano Novo
+          bloqueios.push({
+            inicio: cfg.data_natal_inicio,
+            fim: cfg.data_natal_fim,
+            motivo: 'Analista em descanso de Fim de Ano (Natal)',
+            tipo: 'analista'
+          })
+        }
+      })
+
+      // 3. Férias do Analista
+      for (const f of (feriasList as SolicitacaoFerias[])) {
+        if (f.status === 'Reprovado') continue
+        if (!matchAnalista(f.usuario_id, f.usuario_nome)) continue
+        if (f.quinzena_1_inicio && f.quinzena_1_fim) {
+          bloqueios.push({ inicio: f.quinzena_1_inicio, fim: f.quinzena_1_fim, motivo: 'Analista em férias', tipo: 'analista' })
+        }
+        if (f.quinzena_2_inicio && f.quinzena_2_fim) {
+          bloqueios.push({ inicio: f.quinzena_2_inicio, fim: f.quinzena_2_fim, motivo: 'Analista em férias', tipo: 'analista' })
+        }
+      }
+
+      // 4. Day Off do Analista
+      for (const d of (dayOffList as SolicitacaoDayOff[])) {
+        if (d.status === 'Reprovado') continue
+        if (!matchAnalista(d.usuario_id, d.usuario_nome)) continue
+        if (d.data_solicitada) {
+          bloqueios.push({ inicio: d.data_solicitada, fim: d.data_solicitada, motivo: 'Analista em Day Off', tipo: 'analista' })
+        }
+      }
+
+      // 5. Faltas / Atestados do Analista
+      for (const ft of (faltasList as FaltaAtestado[])) {
+        if (ft.status === 'Recusado') continue
+        if (!matchAnalista(ft.usuario_id, ft.usuario_nome)) continue
+        if (ft.data_falta_inicio && ft.data_falta_fim) {
+          bloqueios.push({ inicio: ft.data_falta_inicio, fim: ft.data_falta_fim, motivo: 'Analista indisponível', tipo: 'analista' })
+        }
+      }
+    }
+
+    return bloqueios
+  },
+
   // Agenda ou replaneja a data/horário de uma etapa da implantação:
   // - Bloqueia se o horário já estiver ocupado no calendário do Analista Responsável
   // - Cria/atualiza o evento no Calendário do Analista Responsável

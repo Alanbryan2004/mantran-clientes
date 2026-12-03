@@ -121,15 +121,46 @@ function calcularProximoHorarioValidoCliente(): { horaIni: string; horaFim: stri
   return { horaIni, horaFim, precisaProximoDia: false }
 }
 
-// Calendário customizado de dias úteis (bloqueia visualmente sábados, domingos e feriados)
+interface BloqueioAgendamento {
+  inicio: string
+  fim: string
+  motivo: string
+  tipo: 'empresa' | 'analista'
+}
+
+function encontrarBloqueioAgenda(ymd: string, bloqueios: BloqueioAgendamento[]): BloqueioAgendamento | null {
+  if (!ymd || !bloqueios.length) return null
+  for (const b of bloqueios) {
+    if (ymd >= b.inicio && ymd <= b.fim) return b
+  }
+  return null
+}
+
+function proximoDiaUtilLivre(base: Date, bloqueios: BloqueioAgendamento[] = []): Date {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate(), 12, 0, 0, 0)
+  let guarda = 0
+  while (guarda < 90) {
+    const ymd = extrairDataLocalYMD(d)
+    if (getMotivoNaoUtil(d).motivo === null && !encontrarBloqueioAgenda(ymd, bloqueios)) {
+      return d
+    }
+    d.setDate(d.getDate() + 1)
+    guarda++
+  }
+  return d
+}
+
+// Calendário customizado de dias úteis (bloqueia visualmente sábados, domingos, feriados, dias sem expediente da empresa e ausências/recesso do analista)
 function DiaUtilDatePicker({
   value,
   minYmd,
+  bloqueios = [],
   onChange,
   hasError
 }: {
   value: string
   minYmd?: string
+  bloqueios?: BloqueioAgendamento[]
   onChange: (ymd: string) => void
   hasError?: boolean
 }) {
@@ -206,6 +237,12 @@ function DiaUtilDatePicker({
 
   const hojeYmd = extrairDataLocalYMD(new Date())
 
+  const bloqueiosNoMes = useMemo(() => {
+    const firstYmd = extrairDataLocalYMD(new Date(viewMonth.year, viewMonth.month, 1))
+    const lastYmd = extrairDataLocalYMD(new Date(viewMonth.year, viewMonth.month + 1, 0))
+    return bloqueios.filter(b => b.inicio <= lastYmd && b.fim >= firstYmd)
+  }, [bloqueios, viewMonth])
+
   return (
     <div className="relative">
       <button
@@ -272,40 +309,72 @@ function DiaUtilDatePicker({
                 return <div key={`empty-${idx}`} className="h-8 w-full" aria-hidden="true" />
               }
               const naoUtil = verificarDiaNaoUtilYmd(c.ymd)
+              const bloqueioAgenda = encontrarBloqueioAgenda(c.ymd, bloqueios)
               const passado = !!(minYmd && c.ymd < minYmd)
-              const disabled = naoUtil.bloqueado || passado
+              const disabled = naoUtil.bloqueado || !!bloqueioAgenda || passado
               const selected = value === c.ymd
               const isToday = c.ymd === hojeYmd
+
+              const titleText = bloqueioAgenda
+                ? `⛔ ${bloqueioAgenda.motivo}`
+                : naoUtil.bloqueado
+                  ? naoUtil.motivoTexto
+                  : passado
+                    ? 'Data anterior não permitida'
+                    : formatBrYmd(c.ymd)
 
               return (
                 <button
                   key={c.ymd}
                   type="button"
                   disabled={disabled}
-                  title={naoUtil.bloqueado ? naoUtil.motivoTexto : passado ? 'Data anterior não permitida' : formatBrYmd(c.ymd)}
+                  title={titleText}
                   onClick={() => {
                     onChange(c.ymd)
                     setOpen(false)
                   }}
                   className={clsx(
-                    'h-8 w-full rounded-lg text-[11px] font-semibold flex items-center justify-center transition-all select-none',
-                    disabled
-                      ? 'bg-slate-900/40 text-slate-600 cursor-not-allowed line-through'
-                      : selected
-                        ? 'bg-brand-600 text-white font-black ring-2 ring-brand-400/50 cursor-pointer'
-                        : 'text-slate-200 hover:bg-slate-800 cursor-pointer',
+                    'relative h-8 w-full rounded-lg text-[11px] font-semibold flex items-center justify-center transition-all select-none',
+                    bloqueioAgenda
+                      ? 'bg-red-500/20 border border-red-500/45 text-red-300 cursor-not-allowed line-through decoration-red-400/80'
+                      : disabled
+                        ? 'bg-slate-900/40 text-slate-600 cursor-not-allowed line-through'
+                        : selected
+                          ? 'bg-brand-600 text-white font-black ring-2 ring-brand-400/50 cursor-pointer'
+                          : 'text-slate-200 hover:bg-slate-800 cursor-pointer',
                     isToday && !selected && !disabled && 'ring-1 ring-sky-400/70'
                   )}
                 >
-                  {c.day}
+                  <span>{c.day}</span>
+                  {bloqueioAgenda && (
+                    <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-red-400" />
+                  )}
                 </button>
               )
             })}
           </div>
 
+          {bloqueiosNoMes.length > 0 && (
+            <div className="mt-2.5 p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-[10px] text-red-200 space-y-1 max-h-24 overflow-y-auto">
+              <span className="font-bold text-red-300 uppercase tracking-wider block">
+                Indisponíveis neste mês:
+              </span>
+              {bloqueiosNoMes.map((b, i) => (
+                <div key={i} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-slate-200" title={b.motivo}>{b.motivo}</span>
+                  <span className="font-mono text-red-300 shrink-0">
+                    {b.inicio === b.fim
+                      ? formatBrYmd(b.inicio).slice(0, 5)
+                      : `${formatBrYmd(b.inicio).slice(0, 5)}–${formatBrYmd(b.fim).slice(0, 5)}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400">
             <span>Seg a Sex • 08h00 às 18h00</span>
-            <span className="text-red-400/80 font-semibold">Sáb/Dom bloqueados</span>
+            <span className="text-red-400/80 font-semibold">Bloqueados indisponíveis</span>
           </div>
         </div>,
         document.body
@@ -337,6 +406,7 @@ export function AgendarEtapaModal({
     email: null
   })
   const [ocupadosNoDia, setOcupadosNoDia] = useState<Array<{ id: string; inicio: string; fim: string; dia_inteiro: boolean; titulo: string }>>([])
+  const [bloqueiosAgenda, setBloqueiosAgenda] = useState<BloqueioAgendamento[]>([])
   const [carregandoAgenda, setCarregandoAgenda] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
@@ -367,6 +437,32 @@ export function AgendarEtapaModal({
       .catch(() => {})
   }, [isOpen, etapa, agendamentoAtual, implantacao])
 
+  // Carrega bloqueios da Empresa (Sem Expediente) + Ausências/Recesso/Férias do Analista Responsável
+  useEffect(() => {
+    if (!isOpen) return
+    let ativo = true
+    api.getDiasBloqueadosAgendamento(analista.id, analista.nome)
+      .then(lista => {
+        if (!ativo) return
+        setBloqueiosAgenda(lista || [])
+        // Se for um agendamento novo e a data sugerida caiu em dia bloqueado, avança para o próximo dia útil livre
+        if (!isReplanejamento && lista.length > 0) {
+          setDataYMD(prev => {
+            if (!prev) return prev
+            if (encontrarBloqueioAgenda(prev, lista)) {
+              const dtPrev = parseYmdLocal(prev) || new Date()
+              return extrairDataLocalYMD(proximoDiaUtilLivre(dtPrev, lista))
+            }
+            return prev
+          })
+        }
+      })
+      .catch(() => {
+        if (ativo) setBloqueiosAgenda([])
+      })
+    return () => { ativo = false }
+  }, [isOpen, analista.id, analista.nome, isReplanejamento])
+
   // Consulta os horários ocupados do analista sempre que a data ou o analista mudar
   useEffect(() => {
     if (!isOpen || !dataYMD || !analista.id) {
@@ -388,8 +484,14 @@ export function AgendarEtapaModal({
     return () => { ativo = false }
   }, [isOpen, dataYMD, analista.id, agendamentoAtual?.evento_calendario_id])
 
-  // Validação de dia útil (bloqueia Sábado, Domingo e Feriados)
-  const validacaoDia = useMemo(() => verificarDiaNaoUtilYmd(dataYMD), [dataYMD])
+  // Validação de dia útil + bloqueios da empresa (Sem Expediente) + recesso/férias/ausências do analista
+  const validacaoDia = useMemo(() => {
+    const base = verificarDiaNaoUtilYmd(dataYMD)
+    if (base.bloqueado) return base
+    const bloq = encontrarBloqueioAgenda(dataYMD, bloqueiosAgenda)
+    if (bloq) return { bloqueado: true, motivoTexto: bloq.motivo }
+    return { bloqueado: false, motivoTexto: '' }
+  }, [dataYMD, bloqueiosAgenda])
 
   // Validação de horário comercial (segunda a sexta das 08:00 às 18:00)
   const horarioForaExpediente = useMemo(() => {
@@ -436,7 +538,7 @@ export function AgendarEtapaModal({
         if (calc.precisaProximoDia) {
           const amanha = new Date()
           amanha.setDate(amanha.getDate() + 1)
-          setDataYMD(extrairDataLocalYMD(proximoDiaUtil(amanha)))
+          setDataYMD(extrairDataLocalYMD(proximoDiaUtilLivre(amanha, bloqueiosAgenda)))
         }
         setHoraInicio(calc.horaIni)
         setHoraFim(calc.horaFim)
@@ -479,10 +581,15 @@ export function AgendarEtapaModal({
       return
     }
 
-    // Regra Mantran: somente dias úteis (segunda a sexta, sem feriados)
+    // Regra Mantran: somente dias úteis (segunda a sexta, sem feriados) e fora de dias bloqueados (empresa / recesso / férias do analista)
     const checkDia = verificarDiaNaoUtilYmd(dataYMD)
     if (checkDia.bloqueado) {
       setErro(`Não é permitido agendar em ${checkDia.motivoTexto}. Nosso horário de expediente é de segunda a sexta-feira, das 08h00 às 18h00.`)
+      return
+    }
+    const bloqData = encontrarBloqueioAgenda(dataYMD, bloqueiosAgenda)
+    if (bloqData) {
+      setErro(`Data indisponível para agendamento (${bloqData.motivo}). Por favor, escolha outra data disponível.`)
       return
     }
 
@@ -699,6 +806,7 @@ export function AgendarEtapaModal({
               <DiaUtilDatePicker
                 value={dataYMD}
                 minYmd={ehCliente ? extrairDataLocalYMD(new Date()) : undefined}
+                bloqueios={bloqueiosAgenda}
                 onChange={handleDataChange}
                 hasError={validacaoDia.bloqueado}
               />
@@ -749,7 +857,7 @@ export function AgendarEtapaModal({
             <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-200 text-xs font-semibold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
               <span>
-                Data indisponível ({validacaoDia.motivoTexto}). Escolha um dia útil de <strong>segunda a sexta-feira</strong>.
+                Data indisponível: <strong>{validacaoDia.motivoTexto}</strong>. Escolha outra data disponível no calendário.
               </span>
             </div>
           )}

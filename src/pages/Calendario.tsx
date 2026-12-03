@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   ChevronLeft, ChevronRight, Plus, Calendar as CalendarIcon, Clock, MapPin,
   Users, RefreshCw, CalendarDays, CalendarRange, List, Loader2, CheckCircle2,
-  XCircle, HelpCircle, CircleDot, Globe, User
+  XCircle, HelpCircle, CircleDot, Globe, User, Ban
 } from 'lucide-react'
 import clsx from 'clsx'
 import { api, type EventoCalendario } from '../lib/api'
@@ -65,6 +65,7 @@ export function Calendario() {
   const [modalAberto, setModalAberto] = useState(false)
   const [eventoEditando, setEventoEditando] = useState<EventoCalendario | null>(null)
   const [dataNovoEvento, setDataNovoEvento] = useState<Date | null>(null)
+  const [tipoNovoEvento, setTipoNovoEvento] = useState<string | undefined>(undefined)
   const [eventoDetalhe, setEventoDetalhe] = useState<EventoCalendario | null>(null)
 
   // Intervalo [de, ate) carregado conforme a visão
@@ -101,14 +102,22 @@ export function Calendario() {
 
   useEffect(() => { carregar() }, [carregar])
 
-  // Realtime: recarrega quando qualquer evento/convidado muda
+  // Realtime com debounce de 2s: recarrega quando qualquer evento/convidado muda
   useEffect(() => {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    const agendar = () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => carregar(), 2000)
+    }
     const ch = supabase
       .channel('realtime:calendario')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendario_eventos' }, () => carregar())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendario_convidados' }, () => carregar())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendario_eventos' }, agendar)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'calendario_convidados' }, agendar)
       .subscribe()
-    return () => { supabase.removeChannel(ch) }
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      supabase.removeChannel(ch)
+    }
   }, [carregar])
 
   // Carrega uma vez o mapa id -> { nome, foto } para exibir o avatar do criador
@@ -122,11 +131,12 @@ export function Calendario() {
       .catch(() => { /* sem avatares; usa inicial do nome */ })
   }, [])
 
-  // Aplica o escopo: 'meus' = eventos que criei ou fui convidado; 'todos' = tudo
+  // Aplica o escopo: 'meus' = eventos que criei ou fui convidado (+ bloqueios de toda a empresa); 'todos' = tudo
   const eventosVisiveis = useMemo(() => {
     if (escopo === 'todos') return eventos
     const uid = usuario?.id
     return eventos.filter(ev =>
+      (ev.tipo === 'bloqueio' && String(ev.local || '').toUpperCase() !== 'INDIVIDUAL') ||
       ev.criado_por_id === uid ||
       (ev.convidados || []).some(c => c.usuario_id === uid)
     )
@@ -147,13 +157,22 @@ export function Calendario() {
     return map
   }, [intervalo.de, intervalo.ate])
 
-  // Eventos (já filtrados pelo escopo) agrupados por dia (YYYY-MM-DD)
+  // Eventos (já filtrados pelo escopo) agrupados por dia (YYYY-MM-DD), expandindo eventos multi-dia
   const eventosPorDia = useMemo(() => {
     const map = new Map<string, EventoCalendario[]>()
     for (const ev of eventosVisiveis) {
-      const chave = ymd(new Date(ev.inicio))
-      if (!map.has(chave)) map.set(chave, [])
-      map.get(chave)!.push(ev)
+      const dtIni = new Date(ev.inicio)
+      const dtFim = ev.fim ? new Date(ev.fim) : dtIni
+      const cur = new Date(dtIni.getFullYear(), dtIni.getMonth(), dtIni.getDate())
+      const fimDia = new Date(dtFim.getFullYear(), dtFim.getMonth(), dtFim.getDate())
+      let guarda = 0
+      while (cur <= fimDia && guarda < 60) {
+        const chave = ymd(cur)
+        if (!map.has(chave)) map.set(chave, [])
+        map.get(chave)!.push(ev)
+        cur.setDate(cur.getDate() + 1)
+        guarda++
+      }
     }
     for (const arr of map.values()) arr.sort((a, b) => new Date(a.inicio).getTime() - new Date(b.inicio).getTime())
     return map
@@ -172,15 +191,17 @@ export function Calendario() {
     })
   }
 
-  const abrirNovo = (data?: Date) => {
+  const abrirNovo = (data?: Date, tipoInicial?: string) => {
     setEventoEditando(null)
     setDataNovoEvento(data || null)
+    setTipoNovoEvento(tipoInicial)
     setModalAberto(true)
   }
   const abrirEdicao = (ev: EventoCalendario) => {
     setEventoDetalhe(null)
     setEventoEditando(ev)
     setDataNovoEvento(null)
+    setTipoNovoEvento(undefined)
     setModalAberto(true)
   }
 
@@ -207,9 +228,18 @@ export function Calendario() {
           </h1>
           <p className="text-sm text-slate-400 mt-1 ml-0.5">Treinamentos, validações, reuniões e tarefas da equipe — com lembretes automáticos.</p>
         </div>
-        <button onClick={() => abrirNovo()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors shadow-lg shadow-brand-900/30">
-          <Plus className="w-4 h-4" /> Novo evento
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => abrirNovo(undefined, 'bloqueio')}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-200 text-sm font-bold transition-colors cursor-pointer"
+            title="Bloquear dia(s) sem expediente da empresa ou ausência de analista para agendamentos de clientes"
+          >
+            <Ban className="w-4 h-4 text-rose-400" /> Sem Expediente / Bloqueio
+          </button>
+          <button onClick={() => abrirNovo()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold transition-colors shadow-lg shadow-brand-900/30 cursor-pointer">
+            <Plus className="w-4 h-4" /> Novo evento
+          </button>
+        </div>
       </div>
 
       {/* Barra de controles */}
@@ -287,6 +317,7 @@ export function Calendario() {
         isOpen={modalAberto}
         evento={eventoEditando}
         dataInicial={dataNovoEvento}
+        tipoInicial={tipoNovoEvento}
         onClose={() => setModalAberto(false)}
         onSaved={carregar}
       />
@@ -296,6 +327,7 @@ export function Calendario() {
         <DetalheEvento
           evento={eventoDetalhe}
           usuarioId={usuario?.id}
+          usuarioPerfil={usuario?.perfil}
           onClose={() => setEventoDetalhe(null)}
           onEditar={() => abrirEdicao(eventoDetalhe)}
           onRespondeu={carregar}
@@ -516,11 +548,22 @@ function VisaoAgenda({ eventos, autorDe, onEventoClick }: { eventos: EventoCalen
   )
 }
 
+function textoLocalEvento(ev: EventoCalendario): string | null {
+  if (!ev.local) return null
+  if (ev.tipo === 'bloqueio') {
+    const escopo = ev.local.trim().toUpperCase()
+    if (escopo === 'EMPRESA') return 'Toda a Empresa (sem expediente)'
+    if (escopo === 'INDIVIDUAL') return 'Analistas específicos'
+  }
+  return ev.local
+}
+
 // Card de evento usado nas visões Dia/Agenda
 function CardEventoLista({ ev, autor, onClick }: { ev: EventoCalendario; autor?: AutorInfo; onClick: () => void }) {
   const meta = tipoEventoMeta(ev.tipo)
   const nConvidados = (ev.convidados || []).length
   const criador = autor?.nome || ev.criado_por_nome
+  const localFmt = textoLocalEvento(ev)
   return (
     <button
       type="button"
@@ -536,7 +579,7 @@ function CardEventoLista({ ev, autor, onClick }: { ev: EventoCalendario; autor?:
         </div>
         <div className="mt-1 flex items-center gap-3 flex-wrap text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" /> {ev.dia_inteiro ? 'Dia inteiro' : `${horaFmt(ev.inicio)}${ev.fim ? ' – ' + horaFmt(ev.fim) : ''}`}</span>
-          {ev.local && <span className="inline-flex items-center gap-1 truncate"><MapPin className="w-3 h-3" /> {ev.local}</span>}
+          {localFmt && <span className="inline-flex items-center gap-1 truncate"><MapPin className="w-3 h-3" /> {localFmt}</span>}
           {nConvidados > 0 && <span className="inline-flex items-center gap-1"><Users className="w-3 h-3" /> {nConvidados}</span>}
           {criador && <span className="inline-flex items-center gap-1"><AvatarAutor autor={autor} size="xs" /> {criador}</span>}
         </div>
@@ -548,9 +591,10 @@ function CardEventoLista({ ev, autor, onClick }: { ev: EventoCalendario; autor?:
 // ------------------------------------------------------------
 // Detalhe do evento (modal) + resposta ao convite
 // ------------------------------------------------------------
-function DetalheEvento({ evento, usuarioId, onClose, onEditar, onRespondeu }: {
+function DetalheEvento({ evento, usuarioId, usuarioPerfil, onClose, onEditar, onRespondeu }: {
   evento: EventoCalendario
   usuarioId?: string
+  usuarioPerfil?: string
   onClose: () => void
   onEditar: () => void
   onRespondeu: () => void
@@ -558,7 +602,9 @@ function DetalheEvento({ evento, usuarioId, onClose, onEditar, onRespondeu }: {
   const meta = tipoEventoMeta(evento.tipo)
   const [salvando, setSalvando] = useState<string | null>(null)
   const meuConvite = (evento.convidados || []).find(c => c.usuario_id === usuarioId)
-  const souOrganizador = evento.criado_por_id === usuarioId || meuConvite?.organizador
+  const ehBloqueio = evento.tipo === 'bloqueio'
+  const ehAdmin = ['administrador', 'admin', 'gestor', 'rh'].includes((usuarioPerfil || '').trim().toLowerCase())
+  const souOrganizador = evento.criado_por_id === usuarioId || meuConvite?.organizador || (ehBloqueio && ehAdmin)
 
   const responder = async (status: 'aceito' | 'recusado' | 'talvez') => {
     if (!meuConvite) return
@@ -573,6 +619,9 @@ function DetalheEvento({ evento, usuarioId, onClose, onEditar, onRespondeu }: {
   }
 
   const d = new Date(evento.inicio)
+  const dFim = evento.fim ? new Date(evento.fim) : null
+  const multiDia = !!(dFim && ymd(dFim) !== ymd(d))
+  const localFmt = textoLocalEvento(evento)
 
   return (
     <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={onClose}>
@@ -587,44 +636,50 @@ function DetalheEvento({ evento, usuarioId, onClose, onEditar, onRespondeu }: {
 
         <div className="flex-1 overflow-y-auto p-5 space-y-3 text-sm">
           <div className="flex items-center gap-2 text-slate-300">
-            <CalendarIcon className="w-4 h-4 text-slate-500" />
-            <span className="capitalize">{d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</span>
+            <CalendarIcon className="w-4 h-4 text-slate-500 shrink-0" />
+            <span className="capitalize">
+              {multiDia && dFim
+                ? `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })} até ${dFim.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}`
+                : d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}
+            </span>
           </div>
           <div className="flex items-center gap-2 text-slate-300">
-            <Clock className="w-4 h-4 text-slate-500" />
-            <span>{evento.dia_inteiro ? 'Dia inteiro' : `${horaFmt(evento.inicio)}${evento.fim ? ' até ' + horaFmt(evento.fim) : ''}`}</span>
+            <Clock className="w-4 h-4 text-slate-500 shrink-0" />
+            <span>{evento.dia_inteiro ? (multiDia ? 'Período inteiro (bloqueia agendamentos)' : 'Dia inteiro') : `${horaFmt(evento.inicio)}${evento.fim ? ' até ' + horaFmt(evento.fim) : ''}`}</span>
           </div>
-          {evento.local && (
-            <div className="flex items-center gap-2 text-slate-300"><MapPin className="w-4 h-4 text-slate-500" /><span className="break-words">{evento.local}</span></div>
+          {localFmt && (
+            <div className="flex items-center gap-2 text-slate-300"><MapPin className="w-4 h-4 text-slate-500 shrink-0" /><span className="break-words">{localFmt}</span></div>
           )}
           {evento.descricao && (
             <div className="pt-2 border-t border-slate-800 text-slate-300 whitespace-pre-wrap">{evento.descricao}</div>
           )}
 
-          {/* Convidados */}
-          <div className="pt-2 border-t border-slate-800">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">
-              <Users className="w-3.5 h-3.5" /> Convidados ({(evento.convidados || []).length})
-            </div>
-            <div className="space-y-1.5">
-              {(evento.convidados || []).map(c => (
-                <div key={c.id} className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-[10px] font-bold text-slate-200 uppercase shrink-0">
-                      {(c.usuario_nome || 'U').charAt(0)}
+          {/* Convidados / Analistas bloqueados */}
+          {(!ehBloqueio || (evento.convidados || []).length > 0) && (
+            <div className="pt-2 border-t border-slate-800">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">
+                <Users className="w-3.5 h-3.5" /> {ehBloqueio ? 'Analistas / Colaboradores bloqueados' : 'Convidados'} ({(evento.convidados || []).length})
+              </div>
+              <div className="space-y-1.5">
+                {(evento.convidados || []).map(c => (
+                  <div key={c.id} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-[10px] font-bold text-slate-200 uppercase shrink-0">
+                        {(c.usuario_nome || 'U').charAt(0)}
+                      </span>
+                      <span className="text-sm text-slate-300 truncate">{c.usuario_nome}{!ehBloqueio && c.organizador && <span className="text-[10px] text-brand-400 ml-1">(organizador)</span>}</span>
                     </span>
-                    <span className="text-sm text-slate-300 truncate">{c.usuario_nome}{c.organizador && <span className="text-[10px] text-brand-400 ml-1">(organizador)</span>}</span>
-                  </span>
-                  <StatusConvite status={c.status} />
-                </div>
-              ))}
+                    {!ehBloqueio && <StatusConvite status={c.status} />}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div className="px-5 py-4 border-t border-slate-800 bg-slate-900/50 flex items-center justify-between gap-2">
-          {/* Resposta ao convite (apenas convidado não-organizador) */}
-          {meuConvite && !souOrganizador ? (
+          {/* Resposta ao convite (apenas convidado não-organizador e não bloqueio) */}
+          {!ehBloqueio && meuConvite && !souOrganizador ? (
             <div className="flex items-center gap-2">
               <BotaoResposta ativo={meuConvite.status === 'aceito'} loading={salvando === 'aceito'} onClick={() => responder('aceito')} cor="emerald" icon={CheckCircle2} label="Aceitar" />
               <BotaoResposta ativo={meuConvite.status === 'talvez'} loading={salvando === 'talvez'} onClick={() => responder('talvez')} cor="amber" icon={HelpCircle} label="Talvez" />
