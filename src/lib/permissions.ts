@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { getLoggedUser } from './auth'
+import { getLoggedUser, canAccessTvMode } from './auth'
 
 export interface PerfilPermissao {
   perfil: string
@@ -225,6 +225,12 @@ export const permissionsApi = {
     // Juntar Planilhas: liberado para consulta pública direta no site quando não logado.
     if (normPath.startsWith('/juntar-planilhas') || normPath.startsWith('/juntar')) {
       if (!user || !user.perfil) return true
+    }
+
+    // Modo TV / Painel TV: estritamente restrito a funcionários internos da Mantran e ao perfil dedicado Dashboard (TV).
+    // Bloqueia Clientes, Parceiros, Usuários externos e visitantes.
+    if (normPath === '/tv' || normPath.startsWith('/tv/') || normPath === '/painel-tv' || normPath.startsWith('/painel-tv/')) {
+      return canAccessTvMode()
     }
 
     if (!user || !user.perfil) return false

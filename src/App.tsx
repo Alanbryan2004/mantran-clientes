@@ -38,7 +38,7 @@ import { PainelTv } from './pages/PainelTv'
 
 import { useState, useEffect } from 'react'
 import { permissionsApi } from './lib/permissions'
-import { getLoggedUser, isClienteUser, isDashboardUser } from './lib/auth'
+import { getLoggedUser, isClienteUser, isDashboardUser, canAccessTvMode } from './lib/auth'
 import { api } from './lib/api'
 import { VersionGuard } from './components/VersionGuard'
 import { CalendarioToast } from './components/CalendarioToast'
@@ -101,6 +101,13 @@ function RootRoute() {
   return <Dashboard />
 }
 
+function PainelTvRoute() {
+  if (!canAccessTvMode()) {
+    return <Navigate to="/" replace />
+  }
+  return <PainelTv />
+}
+
 function ImplantacoesRoute() {
   const isCliente = isClienteUser()
   const user = getLoggedUser()
@@ -161,7 +168,7 @@ function App() {
           {/* Páginas especiais fora do Layout padrão (tela cheia) */}
           <Route path="/definir-senha" element={<DefinirSenha />} />
           <Route path="/confirmar-cadastro" element={<ConfirmarCadastro />} />
-          <Route path="/tv" element={<PainelTv />} />
+          <Route path="/tv" element={<PainelTvRoute />} />
           <Route path="/painel-tv" element={<Navigate to="/tv" replace />} />
           <Route path="/" element={<Layout />}>
             <Route index element={<RootRoute />} />

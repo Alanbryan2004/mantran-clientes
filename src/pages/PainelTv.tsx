@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useTransition, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Navigate } from 'react-router-dom'
 import { 
   Play, Pause, ChevronLeft, ChevronRight, Maximize2, Minimize2, 
   RefreshCw, LayoutDashboard, BarChart3, Rocket, ShoppingBag, 
@@ -9,7 +9,7 @@ import { Dashboard } from './Dashboard'
 import { AnalyticsAcessos } from './AnalyticsAcessos'
 import { Implantacoes } from './Implantacoes'
 import { ProcessamentoShopee, type ProcessoTipo, type StatusProcessamento } from './ProcessamentoShopee'
-import { isDashboardUser } from '../lib/auth'
+import { isDashboardUser, canAccessTvMode } from '../lib/auth'
 import clsx from 'clsx'
 
 interface TelaTv {
@@ -127,6 +127,13 @@ const OPCOES_INTERVALO = [
 ]
 
 export function PainelTv() {
+  if (!canAccessTvMode()) {
+    return <Navigate to="/" replace />
+  }
+  return <PainelTvInterno />
+}
+
+function PainelTvInterno() {
   const navigate = useNavigate()
   const isTvUser = isDashboardUser()
 

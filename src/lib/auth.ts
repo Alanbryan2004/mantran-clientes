@@ -181,4 +181,15 @@ export function isDashboardUser(): boolean {
   return p === 'dashboard' || c === 'dashboard' || l === 'dashboard'
 }
 
+/**
+ * Retorna true apenas se o usuário logado tem permissão para acessar o Painel TV / Modo TV:
+ * funcionários internos da Mantran (Administrador, Técnico, Suporte, Comercial, etc.) ou perfil 'Dashboard' (TV).
+ * NUNCA libera para Clientes, Parceiros, Usuários externos, perfis de Consulta ou visitantes.
+ */
+export function canAccessTvMode(): boolean {
+  const user = getLoggedUser()
+  if (!user || !user.perfil) return false
+  return isDashboardUser() || isFuncionarioUser()
+}
+
 
