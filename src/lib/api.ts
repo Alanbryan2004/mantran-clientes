@@ -6805,9 +6805,11 @@ export const api = {
     youtube_id: string
     ordem?: number
     modulos?: string[]
+    tipos_cliente?: TipoClienteAcademia[]
     secao?: string | null
     criado_por_nome?: string | null
   }): Promise<AcademiaVideo> {
+    const tiposLimpos = normalizarTiposClienteAcademia(payload.tipos_cliente)
     const base: any = {
       titulo: payload.titulo.trim(),
       descricao: payload.descricao?.trim() || null,
@@ -6816,12 +6818,20 @@ export const api = {
       ordem: payload.ordem ?? 0,
       criado_por_nome: payload.criado_por_nome ?? null
     }
-    const comClassificacao = {
+    const comClassificacao: any = {
       ...base,
       modulos: payload.modulos ?? [],
+      tipos_cliente: tiposLimpos,
       secao: payload.secao?.trim() || null
     }
     let { data, error } = await supabase.from('academia_videos').insert(comClassificacao).select('*').single()
+    if (error && /tipos_cliente/i.test(error.message || '')) {
+      if (tiposLimpos.length > 0) {
+        throw new Error('A coluna "tipos_cliente" ainda não existe na tabela academia_videos. Execute o script SQL no Supabase primeiro.')
+      }
+      const { tipos_cliente: _, ...semTipos } = comClassificacao
+      ; ({ data, error } = await supabase.from('academia_videos').insert(semTipos).select('*').single())
+    }
     // Colunas modulos/secao ainda não criadas no banco: grava sem elas
     if (error && /modulos?|secao/i.test(error.message || '')) {
       console.warn('Colunas modulos/secao ausentes em academia_videos. Execute scripts/adicionar_modulo_secao_academia.sql')
@@ -6838,6 +6848,7 @@ export const api = {
     youtube_id?: string
     ordem?: number
     modulos?: string[]
+    tipos_cliente?: TipoClienteAcademia[]
     secao?: string | null
   }): Promise<void> {
     const patch: any = { updated_at: new Date().toISOString() }
@@ -6848,8 +6859,16 @@ export const api = {
     if (payload.ordem !== undefined) patch.ordem = payload.ordem
     const classificacao: any = {}
     if (payload.modulos !== undefined) classificacao.modulos = payload.modulos
+    if (payload.tipos_cliente !== undefined) classificacao.tipos_cliente = normalizarTiposClienteAcademia(payload.tipos_cliente)
     if (payload.secao !== undefined) classificacao.secao = payload.secao?.trim() || null
     let { error } = await supabase.from('academia_videos').update({ ...patch, ...classificacao }).eq('id', id)
+    if (error && /tipos_cliente/i.test(error.message || '')) {
+      if ((classificacao.tipos_cliente || []).length > 0) {
+        throw new Error('A coluna "tipos_cliente" ainda não existe na tabela academia_videos. Execute o script SQL no Supabase primeiro.')
+      }
+      const { tipos_cliente: _, ...semTipos } = classificacao
+      ; ({ error } = await supabase.from('academia_videos').update({ ...patch, ...semTipos }).eq('id', id))
+    }
     // Colunas modulos/secao ainda não criadas no banco: grava sem elas
     if (error && /modulos?|secao/i.test(error.message || '')) {
       console.warn('Colunas modulos/secao ausentes em academia_videos. Execute scripts/adicionar_modulo_secao_academia.sql')
@@ -6858,26 +6877,46 @@ export const api = {
     if (error) throw error
   },
 
-  // Módulos contratados pelo cliente logado (para filtrar os vídeos da Academia).
+  // Módulos contratados e tipo(s) do cliente logado (para filtrar os vídeos da Academia).
   // Caminhos para achar o cliente:
   //  - login legado (@mantran): implantacao_id -> implantacoes.cliente_id
-  //  - login por e-mail (portal): ticket_contatos.email -> empresa_id (clientes.id) ou nome da empresa
-  // Módulos vêm da tabela `modulos` (ativos). Cliente do tipo SHOPEE também recebe "Shopee".
+  //  - login por e-mail (portal): ticket_contatos.email -> empresa_id (clientes.id ou leo_empresas.id) ou nome da empresa
+  // Módulos vêm da tabela `modulos` / `leo_modulos` (ativos). Cliente do tipo SHOPEE também recebe "Shopee".
+  // `tiposCliente`: conjunto normalizado de 'SHOPEE' | 'NORMAL' | 'LEO'.
   // `resolvido=false` quando não foi possível identificar o cliente.
-  async getModulosContratadosDoUsuario(user: { implantacao_id?: string | null; cliente_email?: string | null } | null): Promise<{ resolvido: boolean; modulos: string[] }> {
+  async getModulosContratadosDoUsuario(
+    user: { implantacao_id?: string | null; cliente_email?: string | null } | null
+  ): Promise<{ resolvido: boolean; modulos: string[]; tiposCliente: TipoClienteAcademia[] }> {
     const clienteIds = new Set<string>()
+    const leoEmpresaIds = new Set<string>()
     const extras = new Set<string>()
+    const tiposCliente = new Set<TipoClienteAcademia>()
     let modulosImplantacao: string[] = []
+
+    const registrarTipoRaw = (tipoRaw?: string | null, nomeBase?: string | null) => {
+      const b = String(nomeBase || '').trim().toLowerCase()
+      const t = String(tipoRaw || '').trim().toUpperCase()
+      if (b === 'dbmantranleo012' || t === 'LEO' || t === 'LEO_MADEIRAS' || t === 'LÉO') {
+        tiposCliente.add('LEO')
+      } else if (t === 'SHOPEE') {
+        tiposCliente.add('SHOPEE')
+        extras.add('Shopee')
+      } else if (t) {
+        tiposCliente.add('NORMAL')
+      }
+    }
 
     try {
       if (user?.implantacao_id) {
         const { data } = await supabase
           .from('implantacoes')
-          .select('cliente_id, tipo_cliente, modulos_normal')
+          .select('cliente_id, tipo_cliente, modulos_normal, bases(nome_base), clientes(tipo)')
           .eq('id', user.implantacao_id)
           .maybeSingle()
         if (data?.cliente_id) clienteIds.add(data.cliente_id)
-        if (String(data?.tipo_cliente || '').toUpperCase() === 'SHOPEE') extras.add('Shopee')
+        const baseNome = (data as any)?.bases?.nome_base
+        const cliTipo = (data as any)?.clientes?.tipo
+        registrarTipoRaw(cliTipo || data?.tipo_cliente, baseNome)
         if (Array.isArray(data?.modulos_normal)) modulosImplantacao = data.modulos_normal
       } else if (user?.cliente_email) {
         const email = user.cliente_email.trim().toLowerCase()
@@ -6888,12 +6927,15 @@ export const api = {
         for (const ct of contatos || []) {
           if (ct.empresa_id) {
             clienteIds.add(ct.empresa_id)
+            leoEmpresaIds.add(ct.empresa_id)
           } else if (ct.empresa_nome) {
-            const { data: cli } = await supabase
-              .from('clientes')
-              .select('id')
-              .ilike('nome_empresa', ct.empresa_nome.trim())
+            const nomeBusca = ct.empresa_nome.trim()
+            const [{ data: cli }, { data: leo }] = await Promise.all([
+              supabase.from('clientes').select('id').ilike('nome_empresa', nomeBusca),
+              supabase.from('leo_empresas').select('id').ilike('nome_empresa', nomeBusca)
+            ])
             if (cli?.length === 1) clienteIds.add(cli[0].id)
+            if (leo?.length === 1) leoEmpresaIds.add(leo[0].id)
           }
         }
       }
@@ -6901,23 +6943,45 @@ export const api = {
       console.warn('Academia: não foi possível identificar o cliente:', e)
     }
 
-    if (clienteIds.size === 0) return { resolvido: false, modulos: [...extras] }
+    if (clienteIds.size === 0 && leoEmpresaIds.size === 0) {
+      return { resolvido: false, modulos: [...extras], tiposCliente: [...tiposCliente] }
+    }
 
-    const ids = [...clienteIds]
+    const idsCli = [...clienteIds]
+    const idsLeo = [...leoEmpresaIds]
     const nomes = new Set<string>(extras)
+    let encontrouEmpresa = false
+
     try {
-      const [{ data: mods }, { data: clis }] = await Promise.all([
-        supabase.from('modulos').select('nome_modulo, ativo').in('cliente_id', ids),
-        supabase.from('clientes').select('id, tipo').in('id', ids)
+      const [modsRes, clisRes, leoEmpRes, leoModsRes] = await Promise.all([
+        idsCli.length > 0 ? supabase.from('modulos').select('nome_modulo, ativo').in('cliente_id', idsCli) : Promise.resolve({ data: [] as any[] }),
+        idsCli.length > 0 ? supabase.from('clientes').select('id, tipo, bases(nome_base)').in('id', idsCli) : Promise.resolve({ data: [] as any[] }),
+        idsLeo.length > 0 ? supabase.from('leo_empresas').select('id').in('id', idsLeo) : Promise.resolve({ data: [] as any[] }),
+        idsLeo.length > 0 ? supabase.from('leo_modulos').select('nome_modulo, ativo').in('leo_empresa_id', idsLeo) : Promise.resolve({ data: [] as any[] }),
       ])
-        ; (mods || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
-        ; (clis || []).forEach((c: any) => { if (String(c.tipo || '').toUpperCase() === 'SHOPEE') nomes.add('Shopee') })
+
+      const clis = clisRes.data || []
+      const leoEmps = leoEmpRes.data || []
+      if (clis.length > 0 || leoEmps.length > 0) encontrouEmpresa = true
+
+      ;(modsRes.data || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
+      ;(leoModsRes.data || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
+      clis.forEach((c: any) => registrarTipoRaw(c.tipo, c.bases?.nome_base))
+      if (leoEmps.length > 0) tiposCliente.add('LEO')
     } catch (e) {
       console.warn('Academia: erro ao ler módulos contratados:', e)
     }
+
+    if (!encontrouEmpresa && tiposCliente.size === 0) {
+      return { resolvido: false, modulos: [...extras], tiposCliente: [] }
+    }
+
     // Cliente sem nenhum módulo cadastrado: usa os escolhidos na implantação
     if (nomes.size === extras.size) modulosImplantacao.forEach(m => nomes.add(String(m)))
-    return { resolvido: true, modulos: [...nomes] }
+    // Se encontrou empresa em clientes mas tipo veio nulo, considera NORMAL
+    if (tiposCliente.size === 0 && encontrouEmpresa) tiposCliente.add('NORMAL')
+
+    return { resolvido: true, modulos: [...nomes], tiposCliente: [...tiposCliente] }
   },
 
   async deleteAcademiaVideo(id: string): Promise<void> {
@@ -7099,7 +7163,25 @@ export const api = {
   }
 }
 
-// `modulos` vem como array (Supabase/jsonb) ou como texto JSON (SQL Server). Padroniza em array.
+export type TipoClienteAcademia = 'SHOPEE' | 'NORMAL' | 'LEO'
+
+function normalizarTiposClienteAcademia(raw: unknown): TipoClienteAcademia[] {
+  let arr: unknown = raw
+  if (typeof arr === 'string') {
+    try { arr = JSON.parse(arr) } catch { arr = [] }
+  }
+  if (!Array.isArray(arr)) return []
+  const set = new Set<TipoClienteAcademia>()
+  for (const item of arr) {
+    const v = String(item || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
+    if (v === 'SHOPEE') set.add('SHOPEE')
+    else if (v === 'NORMAL' || v === 'NORMAIS') set.add('NORMAL')
+    else if (v === 'LEO' || v === 'LEO_MADEIRAS') set.add('LEO')
+  }
+  return Array.from(set)
+}
+
+// `modulos` e `tipos_cliente` vêm como array (Supabase/jsonb) ou como texto JSON (SQL Server). Padroniza em array.
 function normalizarAcademiaVideo(row: any): AcademiaVideo {
   let mods: unknown = row?.modulos
   if (typeof mods === 'string') {
@@ -7108,7 +7190,8 @@ function normalizarAcademiaVideo(row: any): AcademiaVideo {
   const lista = Array.isArray(mods)
     ? mods.filter((m): m is string => typeof m === 'string' && m.trim() !== '').map(m => m.trim())
     : []
-  return { ...row, modulos: lista } as AcademiaVideo
+  const tipos = normalizarTiposClienteAcademia(row?.tipos_cliente)
+  return { ...row, modulos: lista, tipos_cliente: tipos } as AcademiaVideo
 }
 
 export interface AcademiaVideo {
@@ -7119,6 +7202,7 @@ export interface AcademiaVideo {
   youtube_id: string
   ordem: number
   modulos?: string[]
+  tipos_cliente?: TipoClienteAcademia[]
   secao?: string | null
   ativo?: boolean
   criado_por_nome?: string | null

@@ -6,7 +6,7 @@ import {
   Link2, Share2, Check
 } from 'lucide-react'
 import clsx from 'clsx'
-import { api, type AcademiaVideo } from '../lib/api'
+import { api, type AcademiaVideo, type TipoClienteAcademia } from '../lib/api'
 import { getLoggedUser, canEditFaq, isClienteUser } from '../lib/auth'
 import { extrairYoutubeId, youtubeThumb, youtubeEmbedUrl, carregarYoutubeApi } from '../lib/youtube'
 
@@ -113,6 +113,38 @@ const MODULOS_EXTRAS: OpcaoModulo[] = [{ nome: 'Shopee', tipo: 'MÓDULO' }]
 // Sugestões de seção (o campo aceita qualquer texto novo)
 const SECOES_SUGERIDAS = ['Cadastros', 'Importação', 'Exportação', 'Faturamento', 'Relatórios', 'Configurações']
 
+const OPCOES_TIPO_CLIENTE: Array<{
+  valor: TipoClienteAcademia
+  label: string
+  badgeCls: string
+  ativoCls: string
+}> = [
+  {
+    valor: 'SHOPEE',
+    label: 'Shopee',
+    badgeCls: 'bg-orange-50 border-orange-200 text-orange-700',
+    ativoCls: 'bg-orange-50 border-orange-400 text-orange-900 ring-1 ring-orange-300',
+  },
+  {
+    valor: 'NORMAL',
+    label: 'Normais',
+    badgeCls: 'bg-sky-50 border-sky-200 text-sky-700',
+    ativoCls: 'bg-sky-50 border-sky-400 text-sky-900 ring-1 ring-sky-300',
+  },
+  {
+    valor: 'LEO',
+    label: 'Léo',
+    badgeCls: 'bg-amber-50 border-amber-300 text-amber-800',
+    ativoCls: 'bg-amber-50 border-amber-500 text-amber-950 ring-1 ring-amber-300',
+  },
+]
+
+const labelTipoCliente = (tipo: TipoClienteAcademia) =>
+  OPCOES_TIPO_CLIENTE.find(o => o.valor === tipo)?.label || tipo
+
+const badgeTipoCliente = (tipo: TipoClienteAcademia) =>
+  OPCOES_TIPO_CLIENTE.find(o => o.valor === tipo)?.badgeCls || 'bg-slate-100 border-slate-200 text-slate-700'
+
 // ============================================================
 // Academia Mantran — vídeos de treinamento (YouTube "Não listado")
 // Acesso controlado por permissão de perfil; cadastro só para Admin e Suporte.
@@ -131,9 +163,10 @@ export function AcademiaMantran() {
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
   const [moduloFiltro, setModuloFiltro] = useState('')
-  // Cliente só vê vídeos dos módulos que contratou. null = ainda carregando.
+  const [tipoFiltro, setTipoFiltro] = useState<'' | TipoClienteAcademia>('')
+  // Cliente só vê vídeos dos tipos/módulos liberados para ele. null = ainda carregando.
   const ehCliente = isClienteUser()
-  const [contratados, setContratados] = useState<{ resolvido: boolean; modulos: string[] } | null>(null)
+  const [contratados, setContratados] = useState<{ resolvido: boolean; modulos: string[]; tiposCliente: TipoClienteAcademia[] } | null>(null)
   const [assistindo, setAssistindo] = useState<AcademiaVideo | null>(null)
   const [editando, setEditando] = useState<AcademiaVideo | 'novo' | null>(null)
   const [progresso, setProgresso] = useState<Record<string, ProgressoVideo>>({})
@@ -158,19 +191,6 @@ export function AcademiaMantran() {
   }
 
   useEffect(() => { carregar() }, [])
-
-  // Abre o vídeo automaticamente quando informado na URL (/academia/:slug ou ?video=... ou ?v=... ou ?id=...)
-  useEffect(() => {
-    if (loading || videos.length === 0) return
-    const param = slug || searchParams.get('video') || searchParams.get('v') || searchParams.get('id')
-    if (!param) return
-
-    const encontrado = videos.find(v => matchSlugAcademia(param, v))
-    if (encontrado) {
-      setAssistindo(encontrado)
-      document.title = `${encontrado.titulo} | Academia Mantran`
-    }
-  }, [loading, videos, slug, searchParams])
 
   const abrirVideo = (v: AcademiaVideo) => {
     setAssistindo(v)
@@ -205,7 +225,7 @@ export function AcademiaMantran() {
     let ativo = true
     api.getModulosContratadosDoUsuario(usuario)
       .then(r => { if (ativo) setContratados(r) })
-      .catch(() => { if (ativo) setContratados({ resolvido: false, modulos: [] }) })
+      .catch(() => { if (ativo) setContratados({ resolvido: false, modulos: [], tiposCliente: [] }) })
     return () => { ativo = false }
   }, [ehCliente]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -248,17 +268,39 @@ export function AcademiaMantran() {
     return () => window.removeEventListener('keydown', onKey)
   }, [assistindo, slug])
 
-  // Vídeos que o usuário pode ver. Equipe Mantran vê tudo. Cliente vê os vídeos sem módulo
-  // (conteúdo geral) e os que têm ao menos um módulo contratado por ele.
-  // Se o cliente não puder ser identificado, só os vídeos gerais (nunca libera tudo).
+  // Vídeos que o usuário pode ver. Equipe Mantran vê tudo.
+  // Cliente vê apenas vídeos compatíveis com seu Tipo de Cliente (Shopee / Normais / Léo)
+  // e com os módulos contratados (ou vídeos sem restrição de tipo/módulo).
+  // Se o cliente não puder ser identificado, só os vídeos gerais sem restrição (nunca libera vídeos exclusivos).
   const videosVisiveis = useMemo(() => {
     if (!ehCliente) return videos
-    const contrat = new Set((contratados?.modulos || []).map(normalizarNome))
+    if (contratados === null) return []
+    const contrat = new Set((contratados.modulos || []).map(normalizarNome))
+    const tiposDoCliente = new Set<TipoClienteAcademia>(contratados.tiposCliente || [])
     return videos.filter(v => {
+      const tiposVideo = v.tipos_cliente || []
+      if (tiposVideo.length > 0) {
+        if (!contratados.resolvido) return false
+        if (!tiposVideo.some(t => tiposDoCliente.has(t))) return false
+      }
       const mods = v.modulos || []
       return mods.length === 0 || mods.some(m => contrat.has(normalizarNome(m)))
     })
   }, [videos, ehCliente, contratados])
+
+  // Abre o vídeo automaticamente quando informado na URL (/academia/:slug ou ?video=... ou ?v=... ou ?id=...)
+  useEffect(() => {
+    if (loading || (ehCliente && contratados === null)) return
+    if (videosVisiveis.length === 0) return
+    const param = slug || searchParams.get('video') || searchParams.get('v') || searchParams.get('id')
+    if (!param) return
+
+    const encontrado = videosVisiveis.find(v => matchSlugAcademia(param, v))
+    if (encontrado) {
+      setAssistindo(encontrado)
+      document.title = `${encontrado.titulo} | Academia Mantran`
+    }
+  }, [loading, ehCliente, contratados, videosVisiveis, slug, searchParams])
 
   // Módulos existentes (para os filtros em chips)
   const modulos = useMemo(() => {
@@ -276,6 +318,12 @@ export function AcademiaMantran() {
     const t = busca.trim().toLowerCase()
     return videosVisiveis.filter(v => {
       const mods = v.modulos || []
+      const tipos = v.tipos_cliente || []
+      // Filtro por Tipo de Cliente (visão equipe Mantran)
+      if (tipoFiltro) {
+        // Mostra vídeos marcados para esse tipo ou vídeos gerais (sem tipo específico)
+        if (tipos.length > 0 && !tipos.includes(tipoFiltro)) return false
+      }
       // Um vídeo de 2 módulos aparece no filtro de cada um deles
       if (moduloFiltro === SEM_MODULO) { if (mods.length) return false }
       else if (moduloFiltro && !mods.includes(moduloFiltro)) return false
@@ -284,10 +332,11 @@ export function AcademiaMantran() {
         (v.titulo || '').toLowerCase().includes(t) ||
         (v.descricao || '').toLowerCase().includes(t) ||
         mods.some(m => m.toLowerCase().includes(t)) ||
+        tipos.some(tp => labelTipoCliente(tp).toLowerCase().includes(t)) ||
         (v.secao || '').toLowerCase().includes(t)
       )
     })
-  }, [videosVisiveis, busca, moduloFiltro])
+  }, [videosVisiveis, busca, moduloFiltro, tipoFiltro])
 
   // Separa por seção. Seções ordenadas pelo menor "ordem" dos vídeos; "Sem seção" por último.
   const secoes = useMemo(() => {
@@ -365,6 +414,32 @@ export function AcademiaMantran() {
           className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-300 rounded-xl text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-500 shadow-sm"
         />
       </div>
+
+      {/* Filtro por Tipo de Cliente (visão Equipe Mantran) */}
+      {!ehCliente && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtrar por tipo de cliente">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Tipo de cliente:</span>
+          {[
+            { valor: '' as const, rotulo: 'Todos' },
+            ...OPCOES_TIPO_CLIENTE.map(o => ({ valor: o.valor, rotulo: o.label }))
+          ].map(op => (
+            <button
+              key={op.valor || 'todos-tipos'}
+              type="button"
+              onClick={() => setTipoFiltro(op.valor)}
+              aria-pressed={tipoFiltro === op.valor}
+              className={clsx(
+                'px-3 py-1 rounded-full text-xs font-bold border transition-colors cursor-pointer',
+                tipoFiltro === op.valor
+                  ? 'bg-slate-900 border-slate-900 text-white'
+                  : 'bg-white border-slate-300 text-slate-600 hover:border-slate-500 hover:text-slate-900'
+              )}
+            >
+              {op.rotulo}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Filtro por módulo */}
       {modulos.length > 0 && (
@@ -482,8 +557,20 @@ export function AcademiaMantran() {
                 </button>
 
                 <div className="p-4 flex flex-col flex-1">
-                  {(v.modulos?.length || v.secao) && (
+                  {(v.modulos?.length || v.secao || (!ehCliente && v.tipos_cliente?.length)) && (
                     <div className="flex flex-wrap gap-1.5 mb-2">
+                      {!ehCliente && (v.tipos_cliente || []).map(tp => (
+                        <span
+                          key={`tp-${tp}`}
+                          title={`Visível para clientes do tipo ${labelTipoCliente(tp)}`}
+                          className={clsx(
+                            'px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wide',
+                            badgeTipoCliente(tp)
+                          )}
+                        >
+                          {labelTipoCliente(tp)}
+                        </span>
+                      ))}
                       {(v.modulos || []).map(m => (
                         <span key={m} className="px-2 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-bold uppercase tracking-wide">
                           {m}
@@ -848,6 +935,7 @@ function VideoFormModal({ video, proximaOrdem, videosExistentes, onClose, onSave
   const [descricao, setDescricao] = useState(video?.descricao || '')
   const [ordem, setOrdem] = useState(String(video?.ordem ?? proximaOrdem))
   const [modulosSel, setModulosSel] = useState<string[]>(video?.modulos || [])
+  const [tiposSel, setTiposSel] = useState<TipoClienteAcademia[]>(video?.tipos_cliente || [])
   const [opcoesModulo, setOpcoesModulo] = useState<OpcaoModulo[]>([...MODULOS_FALLBACK, ...MODULOS_EXTRAS])
   const [secao, setSecao] = useState(video?.secao || '')
   const [salvando, setSalvando] = useState(false)
@@ -885,6 +973,9 @@ function VideoFormModal({ video, proximaOrdem, videosExistentes, onClose, onSave
   const alternarModulo = (nome: string) =>
     setModulosSel(prev => prev.includes(nome) ? prev.filter(m => m !== nome) : [...prev, nome])
 
+  const alternarTipo = (tipo: TipoClienteAcademia) =>
+    setTiposSel(prev => prev.includes(tipo) ? prev.filter(t => t !== tipo) : [...prev, tipo])
+
   // Sugestões de seção = padrões + o que já foi usado em outros vídeos (evita "Cadastros" x "cadastros")
   const secoesOpcoes = (() => {
     const mapa = new Map<string, string>()
@@ -920,6 +1011,7 @@ function VideoFormModal({ video, proximaOrdem, videosExistentes, onClose, onSave
         youtube_url: url,
         youtube_id: videoId,
         modulos: modulosSel,
+        tipos_cliente: tiposSel,
         secao,
         ordem: Number.isNaN(ordemNum) ? proximaOrdem : ordemNum
       }
@@ -978,6 +1070,46 @@ function VideoFormModal({ video, proximaOrdem, videosExistentes, onClose, onSave
               </div>
             )}
           </div>
+
+          <fieldset>
+            <legend className={labelCls}>
+              Tipo de Cliente <span className="font-normal text-slate-400">(marque um ou mais; vazio = todos)</span>
+            </legend>
+            <div className="grid grid-cols-3 gap-2">
+              {OPCOES_TIPO_CLIENTE.map(op => {
+                const marcado = tiposSel.includes(op.valor)
+                return (
+                  <label
+                    key={op.valor}
+                    className={clsx(
+                      'flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border text-sm font-bold transition-all cursor-pointer select-none',
+                      marcado
+                        ? op.ativoCls
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={marcado}
+                      onChange={() => alternarTipo(op.valor)}
+                      className="w-4 h-4 rounded border-slate-300 accent-brand-600"
+                    />
+                    <span>{op.label}</span>
+                  </label>
+                )
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1.5">
+              {tiposSel.length === 0 || tiposSel.length === OPCOES_TIPO_CLIENTE.length ? (
+                <span>🌐 Visível para <strong>todos</strong> os tipos de clientes (Shopee, Normais e Léo).</span>
+              ) : (
+                <span>
+                  🔒 Visível apenas para clientes:{' '}
+                  <strong className="text-slate-700">{tiposSel.map(labelTipoCliente).join(', ')}</strong>.
+                </span>
+              )}
+            </p>
+          </fieldset>
 
           <fieldset>
             <legend className={labelCls}>
