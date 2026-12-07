@@ -146,9 +146,10 @@ export function NotificationsPopover() {
             const isReprovado = n.tipo === 'qa_reprovado' || n.dados_extras?.acao === 'reprovacao'
             const isAprovado = n.tipo === 'qa_aprovado' || n.dados_extras?.acao === 'aprovacao'
             const isCorrigido = n.tipo === 'qa_corrigido' || n.dados_extras?.acao === 'correcao_retorno'
+            const isTransferido = n.tipo === 'qa_transferido' || n.dados_extras?.acao === 'transferencia'
 
-            if (isReprovado || isAprovado) {
-              // Notificação de tela reprovada ou aprovada: destinada ao técnico responsável pela tela
+            if (isReprovado || isAprovado || isTransferido) {
+              // Notificação de tela reprovada, aprovada ou transferida: destinada ao técnico responsável pela tela
               const tecId = n.dados_extras?.destinatario_usuario_id || n.dados_extras?.tecnico_id
               const tecNome = (n.dados_extras?.tecnico_nome || '').trim().toLowerCase()
 
@@ -616,6 +617,12 @@ export function NotificationsPopover() {
       return ehTecnicoDaTela
         ? { rota: `/dev/tarefas${consulta(true)}`, rotulo: 'Abrir o erro desta tela' }
         : { rota: `/dev/qa${consulta(true)}`, rotulo: 'Abrir esta tela no QA' }
+    }
+    if (n?.tipo === 'qa_transferido') {
+      const ehTecnicoDaTela = isTecnico || (!!d.tecnico_id && d.tecnico_id === currentUser?.id)
+      return ehTecnicoDaTela
+        ? { rota: `/dev/tarefas${consulta(false)}`, rotulo: 'Abrir tela em Minhas Tarefas' }
+        : { rota: `/dev/qa${consulta(false)}`, rotulo: 'Abrir esta tela no QA' }
     }
     if (n?.tipo === 'qa_aprovado' && isTecnico) {
       return { rota: '/dev/tarefas', rotulo: 'Ver em Minhas Tarefas' }
@@ -1181,7 +1188,9 @@ export function NotificationsPopover() {
                       ? 'Tela Reprovada no QA'
                       : modalQaDetalhes.tipo === 'qa_aprovado'
                         ? '🎉 Tela Aprovada no QA (100% OK)'
-                        : 'Tela Pronta para Nova Validação'}
+                        : modalQaDetalhes.tipo === 'qa_transferido'
+                          ? '🔄 Tela Transferida de Técnico'
+                          : 'Tela Pronta para Nova Validação'}
                   </h4>
                   <p className="text-[11px] text-slate-400">
                     {formatRelativeTime(modalQaDetalhes.created_at)}
@@ -1228,10 +1237,14 @@ export function NotificationsPopover() {
                       ? 'Reprovado por (QA):'
                       : modalQaDetalhes.tipo === 'qa_aprovado'
                         ? 'Aprovado por (QA):'
-                        : 'Validador (QA):'}
+                        : modalQaDetalhes.tipo === 'qa_transferido'
+                          ? 'Transferido por:'
+                          : 'Validador (QA):'}
                   </span>
                   <span className="font-semibold text-amber-300">
-                    {modalQaDetalhes.dados_extras?.qa_nome || 'Equipe de QA'}
+                    {modalQaDetalhes.tipo === 'qa_transferido'
+                      ? (modalQaDetalhes.dados_extras?.transferido_por || 'Administrador')
+                      : (modalQaDetalhes.dados_extras?.qa_nome || 'Equipe de QA')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between border-t border-slate-800/80 pt-2">

@@ -28,7 +28,8 @@ import {
   Maximize2,
   X,
   FlaskConical,
-  Code2
+  Code2,
+  ArrowRightLeft
 } from "lucide-react";
 
 // Função para processar e comprimir imagem do print
@@ -125,6 +126,7 @@ function toTimestampMs(valor) {
 
 export default function QATestes() {
   const { user } = useAuth();
+  const isAdmin = (user?.perfil || "").trim().toLowerCase() === "administrador";
 
   const [telas, setTelas] = useState([]);
   const [cenarios, setCenarios] = useState([]);
@@ -178,6 +180,115 @@ export default function QATestes() {
 
   // Modal de Visualização de Imagem em Tamanho Real (Lightbox com suporte a galeria)
   const [modalZoomImagem, setModalZoomImagem] = useState(null); // { imagens: [], index: 0 }
+
+  // Modal de Transferência de Tela entre Técnicos (somente Administrador)
+  const [modalTransferir, setModalTransferir] = useState(null); // telaObj
+  const [novoTecnicoId, setNovoTecnicoId] = useState("");
+  const [motivoTransferencia, setMotivoTransferencia] = useState("");
+  const [transferindo, setTransferindo] = useState(false);
+
+  const tecnicosDisponiveis = useMemo(() => {
+    return (usuarios || []).filter(
+      (u) => u.e_tecnico === true || (u.perfil || "").trim().toLowerCase().includes("tecnico")
+    );
+  }, [usuarios]);
+
+  function abrirModalTransferir(telaObj, e) {
+    if (e) e.stopPropagation();
+    if (!isAdmin) return;
+    setModalTransferir(telaObj);
+    setNovoTecnicoId("");
+    setMotivoTransferencia("");
+  }
+
+  async function confirmarTransferencia() {
+    if (!modalTransferir || !novoTecnicoId) {
+      alert("Selecione o novo técnico responsável pela tela.");
+      return;
+    }
+    const novoTec = (usuarios || []).find((u) => u.id === novoTecnicoId);
+    if (!novoTec) {
+      alert("Técnico selecionado não encontrado.");
+      return;
+    }
+
+    const nomeTela = modalTransferir.tela;
+    const tecnicoAnterior = modalTransferir.tecnico || "Sem Técnico";
+
+    if (
+      modalTransferir.tecnicos_ids?.length === 1 &&
+      modalTransferir.tecnicos_ids[0] === novoTec.id
+    ) {
+      alert(`A tela "${nomeTela}" já está atribuída para ${novoTec.nome}.`);
+      return;
+    }
+
+    setTransferindo(true);
+    try {
+      const agora = new Date().toISOString();
+
+      // 1. Atualiza todos os registros da tela em controle_api
+      const idsControle = (modalTransferir.tabelas || []).map((tb) => tb.id).filter(Boolean);
+      for (const cid of idsControle) {
+        await apiPatch(`/rest/v1/controle_api?id=eq.${encodeURIComponent(cid)}`, {
+          tecnico_id: novoTec.id,
+          tecnico_nome: novoTec.nome,
+          updated_at: agora
+        });
+      }
+
+      // 2. Atualiza todos os cenários de QA desta tela (sem alterar updated_at para manter a data real dos testes)
+      const cenariosDaTela = (cenarios || []).filter((c) => c.tela === nomeTela);
+      if (cenariosDaTela.length > 0) {
+        await apiPatch(`/rest/v1/qa_cenarios?tela=eq.${encodeURIComponent(nomeTela)}`, {
+          tecnico_id: novoTec.id,
+          tecnico_nome: novoTec.nome
+        });
+      }
+
+      // 3. Notifica o novo técnico responsável
+      try {
+        const qtdErros = cenariosDaTela.filter((c) => c.status === "ERRO").length;
+        const adminNome = user?.nome || user?.login || "Administrador";
+        const sufixoErros =
+          qtdErros > 0
+            ? ` Atenção: há ${qtdErros} cenário(s) reprovado(s) aguardando correção.`
+            : "";
+        const sufixoMotivo = motivoTransferencia.trim()
+          ? ` Motivo: ${motivoTransferencia.trim()}`
+          : "";
+
+        await criarNotificacao({
+          titulo: `🔄 Tela Transferida para Você: ${nomeTela}`,
+          mensagem: `${adminNome} transferiu a tela "${nomeTela}" (antes com ${tecnicoAnterior}) para você.${sufixoErros}${sufixoMotivo}`,
+          tipo: "qa_transferido",
+          destinatario_usuario_id: novoTec.id,
+          dados_extras: {
+            modulo: "qa",
+            acao: "transferencia",
+            tela: nomeTela,
+            tecnico_anterior: tecnicoAnterior,
+            tecnico_id: novoTec.id,
+            tecnico_nome: novoTec.nome,
+            transferido_por: adminNome,
+            motivo: motivoTransferencia.trim() || null,
+            erros_pendentes: qtdErros
+          }
+        });
+      } catch (notifErr) {
+        console.warn("[QA Testes] Aviso ao notificar transferência de tela:", notifErr);
+      }
+
+      setModalTransferir(null);
+      setNovoTecnicoId("");
+      setMotivoTransferencia("");
+      await carregar();
+    } catch (err) {
+      alert("Erro ao transferir tela: " + (err?.message || String(err)));
+    } finally {
+      setTransferindo(false);
+    }
+  }
 
   // Escuta colar (Ctrl+V) global na tela quando o modal de erro estiver aberto
   useEffect(() => {
@@ -1215,7 +1326,31 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                         </div>
 
                         {/* RESUMO DE CENÁRIOS E BOTÃO EXPANDIR */}
-                        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={(e) => abrirModalTransferir(t, e)}
+                              title="Transferir esta tela para outro técnico"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 5,
+                                padding: "6px 10px",
+                                borderRadius: 8,
+                                border: "1px solid #cbd5e1",
+                                background: "#f8fafc",
+                                color: "#334155",
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                                whiteSpace: "nowrap"
+                              }}
+                            >
+                              <ArrowRightLeft size={13} />
+                              Transferir
+                            </button>
+                          )}
                           {totalCenarios > 0 && (
                             <div style={styles.countersBox}>
                               <span style={{ color: "#16a34a", fontWeight: 700 }}>{totalOk} OK</span>
@@ -1470,13 +1605,39 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
 
               {/* Cabeçalho da tela */}
               <div style={styles.detailHeaderCard}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                  <span style={styles.screenTitle}>{t.tela}</span>
-                  <span style={styles.moduleTag}>{t.modulo}</span>
-                  <div style={{ ...styles.statusBadge, background: infoStatus.bg, color: infoStatus.cor, borderColor: infoStatus.cor }}>
-                    <IconStatus size={14} />
-                    {infoStatus.label}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <span style={styles.screenTitle}>{t.tela}</span>
+                    <span style={styles.moduleTag}>{t.modulo}</span>
+                    <div style={{ ...styles.statusBadge, background: infoStatus.bg, color: infoStatus.cor, borderColor: infoStatus.cor }}>
+                      <IconStatus size={14} />
+                      {infoStatus.label}
+                    </div>
                   </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={(e) => abrirModalTransferir(t, e)}
+                      title="Transferir esta tela de um desenvolvedor para outro técnico"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        padding: "7px 12px",
+                        borderRadius: 8,
+                        border: "1px solid #cbd5e1",
+                        background: "#fff",
+                        color: "#1e293b",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        boxShadow: "0 1px 2px rgba(0,0,0,0.04)"
+                      }}
+                    >
+                      <ArrowRightLeft size={14} color="#2563eb" />
+                      Transferir Técnico
+                    </button>
+                  )}
                 </div>
                 <div style={styles.screenMeta}>
                   <span>👤 Desenvolvido por: <strong>{t.tecnico}</strong></span>
@@ -1914,6 +2075,116 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                   disabled={salvandoErro}
                 >
                   {salvandoErro ? "Salvando..." : "Confirmar e Reprovar Tela"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL DE TRANSFERÊNCIA DE TÉCNICO (SOMENTE ADMINISTRADOR) */}
+        {modalTransferir && isAdmin && (
+          <div style={styles.modalOverlay} onClick={() => !transferindo && setModalTransferir(null)}>
+            <div style={{ ...styles.modalCard, maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+              <div style={styles.modalHeader}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "#1d4ed8" }}>
+                  <ArrowRightLeft size={19} />
+                  <h3 style={{ ...styles.modalTitle, margin: 0 }}>Transferir Tela para Outro Técnico</h3>
+                </div>
+                <span style={styles.modalSubHeader}>
+                  Tela: <strong>{modalTransferir.tela}</strong> ({modalTransferir.modulo})
+                </span>
+              </div>
+
+              <div style={styles.modalBody}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 8,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 12,
+                    color: "#475569",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4
+                  }}
+                >
+                  <div>
+                    👤 Técnico atual: <strong style={{ color: "#0f172a" }}>{modalTransferir.tecnico}</strong>
+                  </div>
+                  <div>
+                    📋 Registros vinculados: <strong>{modalTransferir.tabelas?.length || 0} tabela(s)</strong> e{" "}
+                    <strong>{(cenarios || []).filter((c) => c.tela === modalTransferir.tela).length} cenário(s) de QA</strong>
+                  </div>
+                </div>
+
+                <div style={styles.fieldGroup}>
+                  <label style={styles.label}>
+                    Novo Técnico Responsável <span style={{ color: "red" }}>*</span>
+                  </label>
+                  <select
+                    style={styles.inputModal}
+                    value={novoTecnicoId}
+                    onChange={(e) => setNovoTecnicoId(e.target.value)}
+                    disabled={transferindo}
+                    autoFocus
+                  >
+                    <option value="">Selecione o técnico...</option>
+                    {tecnicosDisponiveis.map((u) => {
+                      const ehAtual =
+                        modalTransferir.tecnicos_ids?.length === 1 &&
+                        modalTransferir.tecnicos_ids[0] === u.id;
+                      return (
+                        <option key={u.id} value={u.id} disabled={ehAtual}>
+                          {u.nome}{ehAtual ? " (atual)" : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div style={styles.fieldGroup}>
+                  <label style={styles.label}>Motivo / Observação (Opcional)</label>
+                  <textarea
+                    style={styles.textareaModal}
+                    rows={3}
+                    placeholder="Ex: Redistribuição de demandas, férias do desenvolvedor anterior..."
+                    value={motivoTransferencia}
+                    onChange={(e) => setMotivoTransferencia(e.target.value)}
+                    disabled={transferindo}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    padding: "9px 12px",
+                    borderRadius: 8,
+                    background: "#eff6ff",
+                    border: "1px solid #bfdbfe",
+                    fontSize: 12,
+                    color: "#1e40af"
+                  }}
+                >
+                  A tela passará imediatamente para a fila <strong>Minhas Tarefas</strong> e para os cenários de QA do novo técnico, que receberá uma notificação no sistema.
+                </div>
+              </div>
+
+              <div style={styles.modalFooter}>
+                <button
+                  type="button"
+                  style={styles.btnModalCancel}
+                  onClick={() => setModalTransferir(null)}
+                  disabled={transferindo}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  style={{ ...styles.btnModalSave, background: "#2563eb", opacity: !novoTecnicoId || transferindo ? 0.6 : 1 }}
+                  onClick={confirmarTransferencia}
+                  disabled={!novoTecnicoId || transferindo}
+                >
+                  {transferindo ? "Transferindo..." : "Confirmar Transferência"}
                 </button>
               </div>
             </div>

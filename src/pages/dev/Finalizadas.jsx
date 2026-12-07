@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import AppShell from "./components/AppShell";
-import { apiGet, apiPatch } from "./services/api";
-import { CheckCircle2 } from "lucide-react";
+import { apiGet, apiPatch, criarNotificacao } from "./services/api";
+import { useAuth } from "./contexts/AuthContext";
+import { CheckCircle2, ArrowRightLeft } from "lucide-react";
 
 export default function Finalizadas() {
+  const { user } = useAuth();
+  const isAdmin = (user?.perfil || "").trim().toLowerCase() === "administrador";
+
   const [telas, setTelas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
@@ -16,6 +20,12 @@ export default function Finalizadas() {
   const [editingTable, setEditingTable] = useState(null);
   const [tempEndpoints, setTempEndpoints] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Estados para transferência de técnico (somente Administrador)
+  const [modalTransferir, setModalTransferir] = useState(null);
+  const [novoTecnicoId, setNovoTecnicoId] = useState("");
+  const [motivoTransferencia, setMotivoTransferencia] = useState("");
+  const [transferindo, setTransferindo] = useState(false);
 
   async function carregar() {
     try {
@@ -32,7 +42,7 @@ export default function Finalizadas() {
       const [tarefas, horas] = await Promise.all([
         apiGet(
           `/rest/v1/controle_api` +
-            `?select=id,tela,nome_tabela,tecnico_nome,endpoints` +
+            `?select=id,tela,nome_tabela,tecnico_id,tecnico_nome,endpoints` +
             `&status_api=eq.Finalizado` +
             `&status_teste=eq.Finalizado` +
             `&status_documentacao=eq.Finalizado`
@@ -66,6 +76,7 @@ export default function Finalizadas() {
             tabelas: [],
             horas: 0,
             tecnicos: new Set(),
+            tecnicos_ids: new Set(),
             endpoints: new Set(),
           };
         }
@@ -78,6 +89,9 @@ export default function Finalizadas() {
 
         if (t.tecnico_nome) {
           mapa[t.tela].tecnicos.add(t.tecnico_nome);
+        }
+        if (t.tecnico_id) {
+          mapa[t.tela].tecnicos_ids.add(t.tecnico_id);
         }
 
         if (t.endpoints && Array.isArray(t.endpoints)) {
@@ -102,6 +116,7 @@ export default function Finalizadas() {
       const lista = Object.values(mapa).map(item => ({
         ...item,
         tecnico: Array.from(item.tecnicos).join(", ") || "Sem Técnico",
+        tecnicos_ids: Array.from(item.tecnicos_ids),
         endpoints: Array.from(item.endpoints),
       }));
       setTelas(lista);
@@ -109,6 +124,71 @@ export default function Finalizadas() {
       setErro(e.message || String(e));
     } finally {
       setLoading(false);
+    }
+  }
+
+  function abrirModalTransferir(telaObj) {
+    if (!isAdmin) return;
+    setModalTransferir(telaObj);
+    setNovoTecnicoId("");
+    setMotivoTransferencia("");
+  }
+
+  async function confirmarTransferencia() {
+    if (!modalTransferir || !novoTecnicoId) {
+      alert("Selecione o novo técnico responsável.");
+      return;
+    }
+    const novoTec = (usuarios || []).find((u) => u.id === novoTecnicoId);
+    if (!novoTec) return;
+
+    const nomeTela = modalTransferir.tela;
+    const tecnicoAnterior = modalTransferir.tecnico || "Sem Técnico";
+
+    setTransferindo(true);
+    try {
+      const agora = new Date().toISOString();
+      for (const tb of modalTransferir.tabelas || []) {
+        await apiPatch(`/rest/v1/controle_api?id=eq.${encodeURIComponent(tb.id)}`, {
+          tecnico_id: novoTec.id,
+          tecnico_nome: novoTec.nome,
+          updated_at: agora
+        });
+      }
+
+      // Atualiza também os cenários de QA vinculados (sem alterar updated_at)
+      await apiPatch(`/rest/v1/qa_cenarios?tela=eq.${encodeURIComponent(nomeTela)}`, {
+        tecnico_id: novoTec.id,
+        tecnico_nome: novoTec.nome
+      }).catch(() => {});
+
+      try {
+        const adminNome = user?.nome || user?.login || "Administrador";
+        const sufixoMotivo = motivoTransferencia.trim() ? ` Motivo: ${motivoTransferencia.trim()}` : "";
+        await criarNotificacao({
+          titulo: `🔄 Tela Transferida para Você: ${nomeTela}`,
+          mensagem: `${adminNome} transferiu a tela "${nomeTela}" (antes com ${tecnicoAnterior}) para você.${sufixoMotivo}`,
+          tipo: "qa_transferido",
+          destinatario_usuario_id: novoTec.id,
+          dados_extras: {
+            modulo: "qa",
+            acao: "transferencia",
+            tela: nomeTela,
+            tecnico_anterior: tecnicoAnterior,
+            tecnico_id: novoTec.id,
+            tecnico_nome: novoTec.nome,
+            transferido_por: adminNome,
+            motivo: motivoTransferencia.trim() || null
+          }
+        });
+      } catch {}
+
+      setModalTransferir(null);
+      await carregar();
+    } catch (e) {
+      alert("Erro ao transferir tela: " + (e?.message || String(e)));
+    } finally {
+      setTransferindo(false);
     }
   }
 
@@ -241,7 +321,32 @@ export default function Finalizadas() {
                 <div style={styles.innerCard}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                     <span>⏱️ Horas totais: <strong>{formatarHHMM(t.horas)}</strong></span>
-                    <span>👤 Finalizado por: <strong>{t.tecnico}</strong></span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <span>👤 Finalizado por: <strong>{t.tecnico}</strong></span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => abrirModalTransferir(t)}
+                          title="Transferir esta tela para outro técnico"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            padding: "4px 9px",
+                            borderRadius: 7,
+                            border: "1px solid #cbd5e1",
+                            background: "#fff",
+                            color: "#1e293b",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: "pointer"
+                          }}
+                        >
+                          <ArrowRightLeft size={12} color="#2563eb" />
+                          Transferir
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -284,6 +389,72 @@ export default function Finalizadas() {
             )}
           </div>
         </>
+      )}
+
+      {/* MODAL DE TRANSFERÊNCIA DE TÉCNICO (SOMENTE ADMINISTRADOR) */}
+      {modalTransferir && isAdmin && (
+        <div style={styles.modalOverlay} onClick={() => !transferindo && setModalTransferir(null)}>
+          <div style={{ ...styles.modalContent, maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.modalHeader}>
+              <h3 style={{ ...styles.modalTitle, display: "flex", alignItems: "center", gap: 8 }}>
+                <ArrowRightLeft size={18} color="#2563eb" />
+                Transferir Tela: <span style={styles.modalTableHighlight}>{modalTransferir.tela}</span>
+              </h3>
+              <button style={styles.modalCloseBtn} onClick={() => !transferindo && setModalTransferir(null)}>✖</button>
+            </div>
+            <div style={styles.modalBody}>
+              <div style={{ fontSize: 12, color: "#475569", marginBottom: 12 }}>
+                👤 Técnico atual: <strong style={{ color: "#0f172a" }}>{modalTransferir.tecnico}</strong> • 📋 {modalTransferir.tabelas?.length || 0} tabela(s)
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 5 }}>
+                  Novo Técnico Responsável *
+                </label>
+                <select
+                  value={novoTecnicoId}
+                  onChange={(e) => setNovoTecnicoId(e.target.value)}
+                  disabled={transferindo}
+                  style={{ width: "100%", padding: "9px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
+                >
+                  <option value="">Selecione o técnico...</option>
+                  {usuarios.map((u) => {
+                    const ehAtual = modalTransferir.tecnicos_ids?.length === 1 && modalTransferir.tecnicos_ids[0] === u.id;
+                    return (
+                      <option key={u.id} value={u.id} disabled={ehAtual}>
+                        {u.nome}{ehAtual ? " (atual)" : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "#334155", marginBottom: 5 }}>
+                  Motivo / Observação (Opcional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={motivoTransferencia}
+                  onChange={(e) => setMotivoTransferencia(e.target.value)}
+                  disabled={transferindo}
+                  placeholder="Ex: Redistribuição de demandas, férias..."
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13, resize: "vertical" }}
+                />
+              </div>
+            </div>
+            <div style={styles.modalFooter}>
+              <button style={styles.cancelBtn} onClick={() => setModalTransferir(null)} disabled={transferindo}>
+                Cancelar
+              </button>
+              <button
+                style={{ ...styles.saveBtn, background: "#2563eb", opacity: !novoTecnicoId || transferindo ? 0.6 : 1 }}
+                onClick={confirmarTransferencia}
+                disabled={!novoTecnicoId || transferindo}
+              >
+                {transferindo ? "Transferindo..." : "Confirmar Transferência"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 🔮 MODAL DE EDIÇÃO DE ENDPOINTS */}
