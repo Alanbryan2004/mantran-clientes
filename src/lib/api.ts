@@ -6885,7 +6885,7 @@ export const api = {
   // `tiposCliente`: conjunto normalizado de 'SHOPEE' | 'NORMAL' | 'LEO'.
   // `resolvido=false` quando não foi possível identificar o cliente.
   async getModulosContratadosDoUsuario(
-    user: { implantacao_id?: string | null; cliente_email?: string | null } | null
+    user: { implantacao_id?: string | null; cliente_email?: string | null; nome?: string | null } | null
   ): Promise<{ resolvido: boolean; modulos: string[]; tiposCliente: TipoClienteAcademia[] }> {
     const clienteIds = new Set<string>()
     const leoEmpresaIds = new Set<string>()
@@ -6893,10 +6893,16 @@ export const api = {
     const tiposCliente = new Set<TipoClienteAcademia>()
     let modulosImplantacao: string[] = []
 
-    const registrarTipoRaw = (tipoRaw?: string | null, nomeBase?: string | null) => {
-      const b = String(nomeBase || '').trim().toLowerCase()
+    const extrairNomesBase = (basesRaw: any): string[] => {
+      if (!basesRaw) return []
+      const arr = Array.isArray(basesRaw) ? basesRaw : [basesRaw]
+      return arr.map(b => String(b?.nome_base || '').trim()).filter(Boolean)
+    }
+
+    const registrarTipoRaw = (tipoRaw?: string | null, basesRaw?: any) => {
+      const basesNomes = extrairNomesBase(basesRaw).map(b => b.toLowerCase())
       const t = String(tipoRaw || '').trim().toUpperCase()
-      if (b === 'dbmantranleo012' || t === 'LEO' || t === 'LEO_MADEIRAS' || t === 'LÉO') {
+      if (basesNomes.includes('dbmantranleo012') || t === 'LEO' || t === 'LEO_MADEIRAS' || t === 'LÉO') {
         tiposCliente.add('LEO')
       } else if (t === 'SHOPEE') {
         tiposCliente.add('SHOPEE')
@@ -6914,9 +6920,8 @@ export const api = {
           .eq('id', user.implantacao_id)
           .maybeSingle()
         if (data?.cliente_id) clienteIds.add(data.cliente_id)
-        const baseNome = (data as any)?.bases?.nome_base
         const cliTipo = (data as any)?.clientes?.tipo
-        registrarTipoRaw(cliTipo || data?.tipo_cliente, baseNome)
+        registrarTipoRaw(cliTipo || data?.tipo_cliente, (data as any)?.bases)
         if (Array.isArray(data?.modulos_normal)) modulosImplantacao = data.modulos_normal
       } else if (user?.cliente_email) {
         const email = user.cliente_email.trim().toLowerCase()
@@ -6938,6 +6943,15 @@ export const api = {
             if (leo?.length === 1) leoEmpresaIds.add(leo[0].id)
           }
         }
+      } else if (user?.nome) {
+        // Fallback para cliente legado sem implantacao_id nem e-mail de portal
+        const nomeBusca = user.nome.trim()
+        const [{ data: cli }, { data: leo }] = await Promise.all([
+          supabase.from('clientes').select('id').ilike('nome_empresa', nomeBusca),
+          supabase.from('leo_empresas').select('id').ilike('nome_empresa', nomeBusca)
+        ])
+        if (cli?.length === 1) clienteIds.add(cli[0].id)
+        if (leo?.length === 1) leoEmpresaIds.add(leo[0].id)
       }
     } catch (e) {
       console.warn('Academia: não foi possível identificar o cliente:', e)
@@ -6966,7 +6980,7 @@ export const api = {
 
       ;(modsRes.data || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
       ;(leoModsRes.data || []).forEach((m: any) => { if (m.ativo !== false && m.nome_modulo) nomes.add(String(m.nome_modulo)) })
-      clis.forEach((c: any) => registrarTipoRaw(c.tipo, c.bases?.nome_base))
+      clis.forEach((c: any) => registrarTipoRaw(c.tipo, c.bases))
       if (leoEmps.length > 0) tiposCliente.add('LEO')
     } catch (e) {
       console.warn('Academia: erro ao ler módulos contratados:', e)
