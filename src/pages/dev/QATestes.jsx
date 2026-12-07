@@ -100,12 +100,36 @@ function getImagensCorrecaoLocal(cenario) {
   return [];
 }
 
+// Formata data YYYY-MM-DD ou ISO timestamp de forma compacta (dd/mm/aaaa ou dd/mm/aaaa hh:mm)
+function formatarDataCurta(valor, incluirHora = true) {
+  if (!valor) return null;
+  const s = String(valor).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [ano, mes, dia] = s.split("-");
+    return `${dia}/${mes}/${ano}`;
+  }
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return null;
+  const pad = (n) => String(n).padStart(2, "0");
+  const dataStr = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  if (!incluirHora) return dataStr;
+  return `${dataStr} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function toTimestampMs(valor) {
+  if (!valor) return 0;
+  const s = String(valor).trim();
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T12:00:00`) : new Date(s);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
 export default function QATestes() {
   const { user } = useAuth();
 
   const [telas, setTelas] = useState([]);
   const [cenarios, setCenarios] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
+  const [notifsQa, setNotifsQa] = useState([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
   const [tableMissing, setTableMissing] = useState(false);
@@ -206,11 +230,14 @@ export default function QATestes() {
       setErro("");
       setLoading(true);
 
-      const [dataTarefas, dataUsuarios] = await Promise.all([
+      const [dataTarefas, dataUsuarios, dataNotifsQa] = await Promise.all([
         apiGet(
-          `/rest/v1/controle_api?select=id,tela,nome_tabela,tipo_tabela,nivel_api,modulo,tecnico_id,tecnico_nome,endpoints&status_api=eq.Finalizado&status_teste=eq.Finalizado&status_documentacao=eq.Finalizado`
+          `/rest/v1/controle_api?select=id,tela,nome_tabela,tipo_tabela,nivel_api,modulo,tecnico_id,tecnico_nome,endpoints,data_fim_real,updated_at&status_api=eq.Finalizado&status_teste=eq.Finalizado&status_documentacao=eq.Finalizado`
         ),
-        apiGet("/rest/v1/usuario?select=id,nome,login,perfil,e_tecnico,ativo&ativo=eq.true&order=nome.asc").catch(() => [])
+        apiGet("/rest/v1/usuario?select=id,nome,login,perfil,e_tecnico,ativo&ativo=eq.true&order=nome.asc").catch(() => []),
+        apiGet(
+          "/rest/v1/notificacoes?tipo=in.(qa_corrigido,qa_reprovado,qa_aprovado)&select=tipo,created_at,dados_extras&order=created_at.desc&limit=500"
+        ).catch(() => [])
       ]);
 
       // Buscar cenários de QA
@@ -225,6 +252,7 @@ export default function QATestes() {
 
       setUsuarios(dataUsuarios || []);
       setCenarios(dataCenarios || []);
+      setNotifsQa(dataNotifsQa || []);
 
       // Agrupa tarefas por Tela
       const mapaTelas = {};
@@ -239,7 +267,8 @@ export default function QATestes() {
             tecnico_nome: t.tecnico_nome,
             tecnicos: new Set(),
             tecnicos_ids: new Set(),
-            endpoints: new Set()
+            endpoints: new Set(),
+            data_fim_real: null
           };
         }
 
@@ -248,6 +277,11 @@ export default function QATestes() {
         if (t.tecnico_id) mapaTelas[nomeTela].tecnicos_ids.add(t.tecnico_id);
         if (t.tecnico_id && !mapaTelas[nomeTela].tecnico_id) mapaTelas[nomeTela].tecnico_id = t.tecnico_id;
         if (t.tecnico_nome && !mapaTelas[nomeTela].tecnico_nome) mapaTelas[nomeTela].tecnico_nome = t.tecnico_nome;
+        if (t.data_fim_real) {
+          if (!mapaTelas[nomeTela].data_fim_real || toTimestampMs(t.data_fim_real) > toTimestampMs(mapaTelas[nomeTela].data_fim_real)) {
+            mapaTelas[nomeTela].data_fim_real = t.data_fim_real;
+          }
+        }
 
         if (Array.isArray(t.endpoints)) {
           t.endpoints.forEach((ep) => ep && ep.trim() && mapaTelas[nomeTela].endpoints.add(ep.trim()));
@@ -333,6 +367,59 @@ export default function QATestes() {
 
     setDefaultFiltroAplicado(true);
   }, [loading, telas, cenarios, user, defaultFiltroAplicado]);
+
+  // Calcula datas de acompanhamento da tela:
+  // - liberadoValidacao: último retorno para validação (qa_corrigido) ou 1ª liberação do Dev (data_fim_real)
+  // - dataTestes: data mais recente em que o QA realizou testes na tela
+  function obterDatasTela(telaObj, cenariosDaTela) {
+    const norm = (s) => String(s || "").trim().toLowerCase();
+    const chaveTela = norm(telaObj.tela);
+
+    let ultimoRetornoValidacao = null;
+    let ultimaNotifTeste = null;
+    for (const n of notifsQa || []) {
+      const telaNotif = norm(n?.dados_extras?.tela);
+      if (!telaNotif || telaNotif !== chaveTela) continue;
+      if (n.tipo === "qa_corrigido" && !ultimoRetornoValidacao) {
+        ultimoRetornoValidacao = n.created_at;
+      }
+      if ((n.tipo === "qa_reprovado" || n.tipo === "qa_aprovado") && !ultimaNotifTeste) {
+        ultimaNotifTeste = n.created_at;
+      }
+    }
+
+    const liberacaoInicialDev = telaObj.data_fim_real || null;
+    const liberadoValidacao = ultimoRetornoValidacao || liberacaoInicialDev;
+
+    // Datas dos testes realizados nos cenários (prioriza cenários avaliados OK/ERRO; fallback para todos os cenários)
+    const avaliados = (cenariosDaTela || []).filter((c) => c.status === "OK" || c.status === "ERRO");
+    const baseCenarios = avaliados.length > 0 ? avaliados : (cenariosDaTela || []);
+
+    let primeiroTeste = null;
+    let ultimoTeste = ultimaNotifTeste;
+
+    for (const c of cenariosDaTela || []) {
+      const dtIni = c.created_at;
+      if (dtIni && (!primeiroTeste || toTimestampMs(dtIni) < toTimestampMs(primeiroTeste))) {
+        primeiroTeste = dtIni;
+      }
+    }
+
+    for (const c of baseCenarios) {
+      const dtFim = c.updated_at || c.created_at;
+      if (dtFim && (!ultimoTeste || toTimestampMs(dtFim) > toTimestampMs(ultimoTeste))) {
+        ultimoTeste = dtFim;
+      }
+    }
+
+    return {
+      liberacaoInicialDev,
+      ultimoRetornoValidacao,
+      liberadoValidacao,
+      primeiroTeste,
+      ultimoTeste
+    };
+  }
 
   // Calcular status consolidado de uma tela baseado nos seus cenários
   function calcularStatusTela(nomeTela) {
@@ -1060,6 +1147,17 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                     )
                   );
                   const qaResponsavel = qasDaTela.length > 0 ? qasDaTela.join(", ") : "Não iniciado";
+                  const datasTela = obterDatasTela(t, cenariosDaTela);
+                  const txtLiberado = formatarDataCurta(datasTela.liberadoValidacao);
+                  const txtTestado = formatarDataCurta(datasTela.ultimoTeste);
+                  const tipLiberado = [
+                    datasTela.liberacaoInicialDev ? `1ª liberação (Dev): ${formatarDataCurta(datasTela.liberacaoInicialDev)}` : null,
+                    datasTela.ultimoRetornoValidacao ? `Último retorno p/ validação: ${formatarDataCurta(datasTela.ultimoRetornoValidacao)}` : null
+                  ].filter(Boolean).join(" • ");
+                  const tipTestado = [
+                    datasTela.primeiroTeste ? `1º teste: ${formatarDataCurta(datasTela.primeiroTeste)}` : null,
+                    datasTela.ultimoTeste ? `Último teste: ${formatarDataCurta(datasTela.ultimoTeste)}` : null
+                  ].filter(Boolean).join(" • ");
 
                   return (
                     <div key={t.tela} style={styles.screenCard}>
@@ -1104,6 +1202,15 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                                 </span>
                               </>
                             )}
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", marginTop: 4, fontSize: 11, color: "#64748b" }}>
+                            <span title={tipLiberado || "Data em que a tela foi liberada para validação"}>
+                              📅 Liberado p/ validação: <strong style={{ color: "#475569", fontWeight: 600 }}>{txtLiberado || "—"}</strong>
+                            </span>
+                            <span style={{ color: "#cbd5e1" }}>•</span>
+                            <span title={tipTestado || "Data em que os testes de QA foram realizados"}>
+                              🧪 Testes realizados: <strong style={{ color: "#475569", fontWeight: 600 }}>{txtTestado || "Não testado"}</strong>
+                            </span>
                           </div>
                         </div>
 
@@ -1333,6 +1440,17 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
           const totalOk = cenariosDaTela.filter((c) => c.status === "OK").length;
           const totalErro = cenariosDaTela.filter((c) => c.status === "ERRO").length;
           const totalPendente = cenariosDaTela.filter((c) => c.status === "PENDENTE").length;
+          const datasTela = obterDatasTela(t, cenariosDaTela);
+          const txtLiberado = formatarDataCurta(datasTela.liberadoValidacao);
+          const txtTestado = formatarDataCurta(datasTela.ultimoTeste);
+          const tipLiberado = [
+            datasTela.liberacaoInicialDev ? `1ª liberação (Dev): ${formatarDataCurta(datasTela.liberacaoInicialDev)}` : null,
+            datasTela.ultimoRetornoValidacao ? `Último retorno p/ validação: ${formatarDataCurta(datasTela.ultimoRetornoValidacao)}` : null
+          ].filter(Boolean).join(" • ");
+          const tipTestado = [
+            datasTela.primeiroTeste ? `1º teste: ${formatarDataCurta(datasTela.primeiroTeste)}` : null,
+            datasTela.ultimoTeste ? `Último teste: ${formatarDataCurta(datasTela.ultimoTeste)}` : null
+          ].filter(Boolean).join(" • ");
 
           return (
             <div style={styles.detailWrap}>
@@ -1370,6 +1488,20 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                       <span>🔗 Endpoints: <strong>{t.endpoints.length}</strong></span>
                     </>
                   )}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", marginTop: 6, fontSize: 11, color: "#64748b" }}>
+                  <span title={tipLiberado || "Data em que a tela foi liberada para validação"}>
+                    📅 Liberado p/ validação: <strong style={{ color: "#334155", fontWeight: 600 }}>{txtLiberado || "—"}</strong>
+                    {datasTela.liberacaoInicialDev && datasTela.ultimoRetornoValidacao && (
+                      <span style={{ color: "#94a3b8", marginLeft: 5 }}>
+                        (1ª liberação: {formatarDataCurta(datasTela.liberacaoInicialDev)})
+                      </span>
+                    )}
+                  </span>
+                  <span style={{ color: "#cbd5e1" }}>•</span>
+                  <span title={tipTestado || "Data em que os testes de QA foram realizados"}>
+                    🧪 Testes realizados: <strong style={{ color: "#334155", fontWeight: 600 }}>{txtTestado || "Não testado"}</strong>
+                  </span>
                 </div>
               </div>
 
@@ -1425,11 +1557,26 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                               >
                                 <span style={styles.cenarioIndex}>#{idx + 1}</span>
                                 <strong style={styles.cenarioTitulo}>{c.titulo}</strong>
-                                {temDetalhe && (
-                                  <span style={{ marginLeft: "auto", color: "#94a3b8", display: "inline-flex", alignItems: "center" }}>
-                                    {expandido ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                                  </span>
-                                )}
+                                <span
+                                  style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 8 }}
+                                >
+                                  {(c.updated_at || c.created_at) && (
+                                    <span
+                                      style={{ fontSize: 11, color: "#94a3b8", fontWeight: 500, whiteSpace: "nowrap" }}
+                                      title={[
+                                        c.created_at ? `Criado em: ${formatarDataCurta(c.created_at)}` : null,
+                                        c.updated_at ? `Último teste/atualização: ${formatarDataCurta(c.updated_at)}` : null
+                                      ].filter(Boolean).join(" • ")}
+                                    >
+                                      {formatarDataCurta(c.updated_at || c.created_at)}
+                                    </span>
+                                  )}
+                                  {temDetalhe && (
+                                    <span style={{ color: "#94a3b8", display: "inline-flex", alignItems: "center" }}>
+                                      {expandido ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                    </span>
+                                  )}
+                                </span>
                               </div>
 
                               {expandido && (
