@@ -698,8 +698,7 @@ export default function QATestes() {
   }
 
   async function mudarStatusCenario(cenario, novoStatus) {
-    if (cenario.status === novoStatus) return;
-
+    // Permite clicar em ERRO mesmo quando o cenário já está em ERRO, para editar/adicionar mais erros e prints
     if (novoStatus === "ERRO") {
       const imgsExistentes = getImagensCenario(cenario);
       setModalErro({ cenario, erroTexto: cenario.observacao_erro || "", imagens: imgsExistentes });
@@ -707,6 +706,8 @@ export default function QATestes() {
       setImagensErro(imgsExistentes);
       return;
     }
+
+    if (cenario.status === novoStatus) return;
 
     try {
       await apiPatch(`/rest/v1/qa_cenarios?id=eq.${cenario.id}`, {
@@ -876,10 +877,19 @@ export default function QATestes() {
             // Atualiza a notificação existente da tela com o novo apontamento sem duplicar no painel
             try {
               const motivoAntigo = ultimaNotif.dados_extras?.motivo_erro || "";
-              const novoApontamento = `• [${cenario.titulo}]: ${textoErro.trim()}`;
-              const motivoCombinado = motivoAntigo
-                ? (motivoAntigo.includes(cenario.titulo) ? motivoAntigo : `${motivoAntigo}\n\n${novoApontamento}`)
-                : novoApontamento;
+              const prefixoCenario = `• [${cenario.titulo}]:`;
+              const novoApontamento = `${prefixoCenario} ${textoErro.trim()}`;
+              let motivoCombinado = novoApontamento;
+              if (motivoAntigo) {
+                const blocos = motivoAntigo.split(/\n\n+/);
+                const idxBloco = blocos.findIndex((b) => b.trim().startsWith(prefixoCenario));
+                if (idxBloco !== -1) {
+                  blocos[idxBloco] = novoApontamento;
+                  motivoCombinado = blocos.join("\n\n");
+                } else {
+                  motivoCombinado = `${motivoAntigo}\n\n${novoApontamento}`;
+                }
+              }
 
               await apiPatch(`/rest/v1/notificacoes?id=eq.${ultimaNotif.id}`, {
                 dados_extras: {
@@ -1837,6 +1847,7 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                                 </button>
                                 <button
                                   onClick={() => mudarStatusCenario(c, "ERRO")}
+                                  title={isErro ? "Clique para editar ou adicionar mais erros/prints neste cenário" : "Apontar erro neste cenário"}
                                   style={{ ...styles.btnStatusOpt, background: isErro ? "#fee2e2" : "#f3f4f6", color: isErro ? "#b91c1c" : "#4b5563", borderColor: isErro ? "#fca5a5" : "#d1d5db", fontWeight: isErro ? 800 : 500 }}
                                 >
                                   <XCircle size={14} /> ERRO
