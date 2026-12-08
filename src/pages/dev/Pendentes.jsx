@@ -24,16 +24,13 @@ export default function Pendentes() {
   const [orderBy, setOrderBy] = useState("qtd_campos");
   const [orderDir, setOrderDir] = useState("asc");
 
-  // modal
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selected, setSelected] = useState(null);
-  const [tela, setTela] = useState("");
-  const [saving, setSaving] = useState(false);
+  // estado de salvamento por linha
+  const [savingId, setSavingId] = useState(null);
 
   function montarQuery() {
     let q =
       `/rest/v1/controle_api` +
-      `?select=id,nome_tabela,tipo_tabela,nivel_api,qtd_campos,modulo,created_at` +
+      `?select=id,tela,nome_tabela,tipo_tabela,nivel_api,qtd_campos,modulo,created_at` +
       `&tecnico_id=is.null`;
 
     if (buscaNome) q += `&nome_tabela=ilike.*${buscaNome}*`;
@@ -66,27 +63,19 @@ export default function Pendentes() {
     return () => clearTimeout(timer);
   }, [buscaNome]);
 
-  function abrirModal(row) {
-    setSelected(row);
-    setTela("");
-    setModalOpen(true);
-  }
-
-  async function confirmar() {
-    if (!tela.trim()) {
-      alert("Informe o nome da Tela.");
-      return;
-    }
+  async function assumirTarefa(row) {
+    if (!row || savingId) return;
+    const nomeTela = (row.tela || "").trim() || (row.nome_tabela || "").trim();
 
     try {
-      setSaving(true);
+      setSavingId(row.id);
 
       const res = await apiPatch(
-        `/rest/v1/controle_api?id=eq.${selected.id}&tecnico_id=is.null`,
+        `/rest/v1/controle_api?id=eq.${row.id}&tecnico_id=is.null`,
         {
           tecnico_id: user.id,
           tecnico_nome: user.nome,
-          tela: tela.trim(),
+          tela: nomeTela,
           status_api: "Trabalhando",
           data_inicio: new Date().toISOString(),
         }
@@ -94,16 +83,15 @@ export default function Pendentes() {
 
       if (!res || res.length === 0) {
         alert("Essa tarefa já foi assumida por outro técnico.");
+        carregar();
         return;
       }
 
-      setModalOpen(false);
-      setSelected(null);
       carregar();
     } catch (e) {
       alert(e.message || String(e));
     } finally {
-      setSaving(false);
+      setSavingId(null);
     }
   }
 
@@ -180,43 +168,15 @@ export default function Pendentes() {
                 <span>Módulo: {r.modulo}</span>
               </div>
 
-              <button style={styles.btn} onClick={() => abrirModal(r)}>
-                Assumir tarefa
+              <button
+                style={{ ...styles.btn, opacity: savingId === r.id ? 0.65 : 1 }}
+                disabled={savingId !== null}
+                onClick={() => assumirTarefa(r)}
+              >
+                {savingId === r.id ? "Assumindo..." : "Assumir tarefa"}
               </button>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* MODAL */}
-      {modalOpen && (
-        <div style={styles.overlay}>
-          <div style={styles.modal}>
-            <h3>Assumir Tarefa</h3>
-
-            <div style={{ marginBottom: 8 }}>
-              <strong>Tabela:</strong> {selected?.nome_tabela}
-            </div>
-
-            <label style={styles.label}>
-              Tela vinculada *
-              <input
-                style={styles.input}
-                value={tela}
-                onChange={(e) => setTela(e.target.value)}
-                placeholder="Ex: Cadastro de Agregados"
-              />
-            </label>
-
-            <div style={styles.actions}>
-              <button onClick={() => setModalOpen(false)} disabled={saving}>
-                Cancelar
-              </button>
-              <button onClick={confirmar} disabled={saving} style={styles.confirm}>
-                {saving ? "Salvando..." : "Confirmar"}
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </AppShell>
