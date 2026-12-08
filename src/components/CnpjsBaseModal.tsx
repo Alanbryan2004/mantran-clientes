@@ -30,11 +30,13 @@ export function CnpjsBaseModal({
   // Novo CNPJ
   const [novoCnpj, setNovoCnpj] = useState('')
   const [novoAgencyId, setNovoAgencyId] = useState('')
+  const [novoAtivo, setNovoAtivo] = useState(true)
   const [adicionando, setAdicionando] = useState(false)
 
-  // Edição inline de Agency ID por registro
+  // Edição inline de Agency ID e flag Ativo por registro
   const [agencyDrafts, setAgencyDrafts] = useState<Record<string, string>>({})
   const [salvandoId, setSalvandoId] = useState<string | null>(null)
+  const [alternandoAtivoId, setAlternandoAtivoId] = useState<string | null>(null)
   const [salvoId, setSalvoId] = useState<string | null>(null)
   const [copiadoKey, setCopiadoKey] = useState<string | null>(null)
 
@@ -60,6 +62,7 @@ export function CnpjsBaseModal({
       setBusca('')
       setNovoCnpj('')
       setNovoAgencyId('')
+      setNovoAtivo(true)
       setErro('')
       carregar()
     }
@@ -108,11 +111,15 @@ export function CnpjsBaseModal({
         nome_base: baseNome,
         cnpj: digitos,
         agency_id: novoAgencyId.trim() || null,
+        ativo: novoAtivo,
       })
-      setItens(prev => [...prev, criado].sort((a, b) => a.cnpj.localeCompare(b.cnpj)))
+      setItens(prev =>
+        [...prev, criado].sort((a, b) => Number(b.ativo) - Number(a.ativo) || a.cnpj.localeCompare(b.cnpj))
+      )
       setAgencyDrafts(prev => ({ ...prev, [criado.id]: criado.agency_id || '' }))
       setNovoCnpj('')
       setNovoAgencyId('')
+      setNovoAtivo(true)
       onChanged?.()
     } catch (err: any) {
       setErro(err?.message || 'Erro ao adicionar CNPJ.')
@@ -142,6 +149,22 @@ export function CnpjsBaseModal({
     }
   }
 
+  const handleToggleAtivo = async (item: BaseCnpj) => {
+    if (readOnly || alternandoAtivoId === item.id) return
+    const proximo = !item.ativo
+    setErro('')
+    setAlternandoAtivoId(item.id)
+    try {
+      const atualizado = await api.updateBaseCnpj(item.id, { ativo: proximo })
+      setItens(prev => prev.map(x => (x.id === item.id ? atualizado : x)))
+      onChanged?.()
+    } catch (err: any) {
+      setErro(err?.message || 'Erro ao atualizar status Ativo do CNPJ.')
+    } finally {
+      setAlternandoAtivoId(null)
+    }
+  }
+
   const handleExcluir = async (item: BaseCnpj) => {
     if (!window.confirm(`Remover o CNPJ ${formatarCnpj(item.cnpj)} da base ${baseNome}?`)) return
     setErro('')
@@ -156,13 +179,16 @@ export function CnpjsBaseModal({
 
   if (!isOpen) return null
 
+  const totalAtivos = itens.filter(i => i.ativo).length
+  const totalInativos = itens.length - totalAtivos
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       onClick={onClose}
     >
       <div
-        className="bg-dark-card border border-slate-700 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden"
+        className="bg-dark-card border border-slate-700 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         {/* Cabeçalho */}
@@ -182,6 +208,16 @@ export function CnpjsBaseModal({
                 <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-bold">
                   {itens.length} {itens.length === 1 ? 'CNPJ' : 'CNPJs'}
                 </span>
+                {itens.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                    {totalAtivos} {totalAtivos === 1 ? 'ativo' : 'ativos'}
+                  </span>
+                )}
+                {totalInativos > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-400 text-[11px] font-semibold">
+                    {totalInativos} {totalInativos === 1 ? 'inativo' : 'inativos'}
+                  </span>
+                )}
               </div>
               {empresaNome && (
                 <p className="text-xs text-slate-400 truncate mt-0.5">{empresaNome}</p>
@@ -212,7 +248,7 @@ export function CnpjsBaseModal({
               onSubmit={handleAdicionar}
               className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
             >
-              <div className="sm:col-span-5">
+              <div className="sm:col-span-4">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                   Novo CNPJ
                 </label>
@@ -225,7 +261,7 @@ export function CnpjsBaseModal({
                   className="input-field w-full py-1.5 text-xs font-mono"
                 />
               </div>
-              <div className="sm:col-span-4">
+              <div className="sm:col-span-3">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                   Agency ID (Opcional)
                 </label>
@@ -236,6 +272,17 @@ export function CnpjsBaseModal({
                   placeholder="Ex: 12345"
                   className="input-field w-full py-1.5 text-xs font-mono"
                 />
+              </div>
+              <div className="sm:col-span-2 flex items-center h-[34px]">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={novoAtivo}
+                    onChange={e => setNovoAtivo(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-800 accent-emerald-500 cursor-pointer"
+                  />
+                  <span>Ativo</span>
+                </label>
               </div>
               <div className="sm:col-span-3">
                 <button
@@ -282,7 +329,8 @@ export function CnpjsBaseModal({
                   <tr>
                     <th className="px-3.5 py-2.5 font-semibold">CNPJ</th>
                     <th className="px-3.5 py-2.5 font-semibold">Agency ID</th>
-                    {!readOnly && <th className="px-3 py-2.5 font-semibold text-right w-20">Ações</th>}
+                    <th className="px-3 py-2.5 font-semibold text-center w-24">Ativo</th>
+                    {!readOnly && <th className="px-3 py-2.5 font-semibold text-right w-16">Ações</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
@@ -292,8 +340,15 @@ export function CnpjsBaseModal({
                     const mudou = draft.trim() !== (item.agency_id || '').trim()
                     const salvando = salvandoId === item.id
                     const salvo = salvoId === item.id
+                    const alternando = alternandoAtivoId === item.id
                     return (
-                      <tr key={item.id} className="hover:bg-slate-800/40 transition-colors">
+                      <tr
+                        key={item.id}
+                        className={clsx(
+                          'hover:bg-slate-800/40 transition-colors',
+                          !item.ativo && 'opacity-65'
+                        )}
+                      >
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <span className="font-mono font-semibold text-slate-100">{cnpjFmt}</span>
@@ -382,6 +437,35 @@ export function CnpjsBaseModal({
                               )}
                             </div>
                           )}
+                        </td>
+
+                        <td className="px-3 py-2 text-center">
+                          <button
+                            type="button"
+                            disabled={readOnly || alternando}
+                            onClick={() => handleToggleAtivo(item)}
+                            title={readOnly ? (item.ativo ? 'Ativo' : 'Inativo') : (item.ativo ? 'Clique para desmarcar Ativo' : 'Clique para marcar como Ativo')}
+                            className={clsx(
+                              'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors',
+                              item.ativo
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                : 'bg-slate-800/90 border-slate-700 text-slate-400 hover:bg-slate-700/80 hover:text-slate-200',
+                              readOnly ? 'cursor-default' : 'cursor-pointer',
+                              alternando && 'opacity-50'
+                            )}
+                          >
+                            {alternando ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <span
+                                className={clsx(
+                                  'w-2 h-2 rounded-full',
+                                  item.ativo ? 'bg-emerald-400' : 'bg-slate-500'
+                                )}
+                              />
+                            )}
+                            <span>{item.ativo ? 'Ativo' : 'Inativo'}</span>
+                          </button>
                         </td>
 
                         {!readOnly && (

@@ -440,10 +440,10 @@ export async function syncShopee4PLToBaseCnpjs(params: {
 
       if (atual) {
         const atualAgency = atual.agency_id?.trim() || null
-        if (atualAgency !== agencyJoined || !atual.ativo) {
+        if (atualAgency !== agencyJoined) {
           await supabase
             .from('base_cnpjs')
-            .update({ agency_id: agencyJoined, ativo: true, updated_at: now })
+            .update({ agency_id: agencyJoined, updated_at: now })
             .eq('id', atual.id)
         }
       } else {

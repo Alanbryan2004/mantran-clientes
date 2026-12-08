@@ -475,7 +475,6 @@ export const api = {
     const { data, error } = await supabase
       .from('base_cnpjs')
       .select('*')
-      .eq('ativo', true)
       .order('cnpj', { ascending: true })
       .limit(5000)
 
@@ -488,20 +487,20 @@ export const api = {
       .from('base_cnpjs')
       .select('*')
       .eq('nome_base', nomeBase)
-      .eq('ativo', true)
+      .order('ativo', { ascending: false })
       .order('cnpj', { ascending: true })
 
     if (error) throw error
     return (data || []) as BaseCnpj[]
   },
 
-  async insertBaseCnpj(payload: { nome_base: string; cnpj: string; agency_id?: string | null }): Promise<BaseCnpj> {
+  async insertBaseCnpj(payload: { nome_base: string; cnpj: string; agency_id?: string | null; ativo?: boolean }): Promise<BaseCnpj> {
     const cnpjLimpo = String(payload.cnpj || '').replace(/\D/g, '')
     const agencyLimpo = payload.agency_id?.trim() || null
     const row: Record<string, any> = {
       nome_base: payload.nome_base.trim(),
       cnpj: cnpjLimpo,
-      ativo: true,
+      ativo: payload.ativo !== undefined ? Boolean(payload.ativo) : true,
     }
     if (agencyLimpo !== null) {
       row.agency_id = agencyLimpo
@@ -538,7 +537,7 @@ export const api = {
     return criado
   },
 
-  async updateBaseCnpj(id: string, payload: { agency_id?: string | null; cnpj?: string }): Promise<BaseCnpj> {
+  async updateBaseCnpj(id: string, payload: { agency_id?: string | null; cnpj?: string; ativo?: boolean }): Promise<BaseCnpj> {
     const { data: anterior } = await supabase
       .from('base_cnpjs')
       .select('nome_base, cnpj, agency_id')
@@ -548,6 +547,7 @@ export const api = {
     const patch: Record<string, any> = { updated_at: new Date().toISOString() }
     if (payload.agency_id !== undefined) patch.agency_id = payload.agency_id?.trim() || null
     if (payload.cnpj !== undefined) patch.cnpj = String(payload.cnpj || '').replace(/\D/g, '')
+    if (payload.ativo !== undefined) patch.ativo = Boolean(payload.ativo)
 
     const { data, error } = await supabase
       .from('base_cnpjs')
@@ -566,13 +566,15 @@ export const api = {
       throw error
     }
     const atualizado = data as BaseCnpj
-    await syncCnpjChangeToShopee4PL({
-      nomeBase: atualizado.nome_base,
-      cnpj: atualizado.cnpj,
-      agencyId: atualizado.agency_id,
-      previousCnpj: anterior?.cnpj,
-      mode: 'upsert',
-    })
+    if (payload.agency_id !== undefined || payload.cnpj !== undefined) {
+      await syncCnpjChangeToShopee4PL({
+        nomeBase: atualizado.nome_base,
+        cnpj: atualizado.cnpj,
+        agencyId: atualizado.agency_id,
+        previousCnpj: anterior?.cnpj,
+        mode: 'upsert',
+      })
+    }
     return atualizado
   },
 
