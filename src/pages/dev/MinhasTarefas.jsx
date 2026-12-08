@@ -609,6 +609,7 @@ export default function MinhasTarefas() {
                     key={t.id} 
                     style={{
                       ...styles.taskCard,
+                      padding: isFinalizadaOk ? "14px 18px" : styles.taskCard.padding,
                       borderColor: isReprovada ? "#fca5a5" : isFinalizadaOk ? "#bbf7d0" : "#e2e8f0",
                       background: isFinalizadaOk ? "#f8fffb" : "#fff",
                       boxShadow: isReprovada ? "0 0 0 1px #ef4444, 0 4px 6px -1px rgba(239, 68, 68, 0.1)" : "0 1px 3px 0 rgba(0, 0, 0, 0.05)"
@@ -711,26 +712,9 @@ export default function MinhasTarefas() {
                       </div>
                     </div>
 
-                    {/* Visualização limpa para tarefas já concluídas */}
-                    {isFinalizadaOk && (
-                      <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                          <span style={styles.concluidaBadge}>✔ API: {t.status_api}</span>
-                          <span style={styles.concluidaBadge}>✔ Teste: {t.status_teste}</span>
-                          <span style={styles.concluidaBadge}>✔ Doc: {t.status_documentacao}</span>
-                        </div>
-                        {t.observacoes && (
-                          <div style={styles.concluidaObs}>
-                            <strong>Observações:</strong> {t.observacoes}
-                          </div>
-                        )}
-                        <EndpointsEditor tarefa={t} setErro={setErro} />
-                      </div>
-                    )}
-
                     {/* Quando REPROVADA pelo QA (devolução de erro) ou já CONCLUÍDA, ocultamos os
                         controles de produção (ações, status API/Teste/Doc, observações
-                        e endpoints editáveis de produção). */}
+                        e endpoints), exibindo apenas o cabeçalho resumido nas concluídas. */}
                     {!isReprovada && !isFinalizadaOk && (
                       <>
                         <div style={styles.actions}>
