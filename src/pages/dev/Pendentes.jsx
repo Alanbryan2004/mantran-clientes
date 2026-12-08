@@ -1,18 +1,23 @@
 import { useEffect, useState } from "react";
 import AppShell from "./components/AppShell";
-import { apiGet, apiPatch } from "./services/api";
+import { apiGet, apiPatch, criarNotificacao } from "./services/api";
 import { useAuth } from "./contexts/AuthContext";
-import { ListFilter } from "lucide-react";
+import { ListFilter, UserPlus } from "lucide-react";
 
 const TIPOS = ["Cadastro", "Documento", "Arquitetura"];
 const NIVEIS = ["Facil", "Medio", "Dificil", "Senior"];
 
 export default function Pendentes() {
   const { user } = useAuth();
+  const isAdmin = (user?.perfil || "").trim().toLowerCase() === "administrador";
 
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
+
+  // técnicos disponíveis para atribuição (somente Administrador)
+  const [tecnicos, setTecnicos] = useState([]);
+  const [tecnicoSelecionadoPorRow, setTecnicoSelecionadoPorRow] = useState({});
 
   // filtros
   const [buscaNome, setBuscaNome] = useState("");
@@ -57,11 +62,95 @@ export default function Pendentes() {
   }
 
   useEffect(() => {
+    if (!isAdmin) return;
+    (async () => {
+      try {
+        const lista = await apiGet(
+          "/rest/v1/usuario?select=id,nome,login,perfil,e_tecnico,ativo&ativo=eq.true&order=nome.asc"
+        );
+        const apenasTecnicos = (lista || []).filter((u) => {
+          const perfil = (u.perfil || "").trim().toLowerCase();
+          if (perfil === "cliente") return false;
+          return u.e_tecnico === true || perfil.includes("tecnico");
+        });
+        setTecnicos(apenasTecnicos);
+      } catch {
+        setTecnicos([]);
+      }
+    })();
+  }, [isAdmin]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       carregar();
     }, 400);
     return () => clearTimeout(timer);
   }, [buscaNome]);
+
+  async function atribuirParaTecnico(row) {
+    if (!isAdmin || !row || savingId) return;
+    const tecnicoId = tecnicoSelecionadoPorRow[row.id];
+    if (!tecnicoId) {
+      alert("Selecione um técnico para atribuir esta tarefa.");
+      return;
+    }
+    const tec = tecnicos.find((u) => u.id === tecnicoId);
+    if (!tec) return;
+
+    const nomeTela = (row.tela || "").trim() || (row.nome_tabela || "").trim();
+
+    try {
+      setSavingId(row.id);
+
+      const res = await apiPatch(
+        `/rest/v1/controle_api?id=eq.${row.id}&tecnico_id=is.null`,
+        {
+          tecnico_id: tec.id,
+          tecnico_nome: tec.nome,
+          tela: nomeTela,
+          status_api: "Pendente",
+        }
+      );
+
+      if (!res || res.length === 0) {
+        alert("Essa tarefa já foi assumida ou atribuída a outro técnico.");
+        carregar();
+        return;
+      }
+
+      try {
+        const adminNome = user?.nome || user?.login || "Administrador";
+        await criarNotificacao({
+          titulo: `📌 Nova Tarefa Atribuída: ${nomeTela}`,
+          mensagem: `${adminNome} atribuiu a tela "${nomeTela}" para você.`,
+          tipo: "tarefa_atribuida",
+          destinatario_usuario_id: tec.id,
+          dados_extras: {
+            modulo: "dev",
+            acao: "atribuicao",
+            tela: nomeTela,
+            controle_api_id: row.id,
+            tecnico_id: tec.id,
+            tecnico_nome: tec.nome,
+            atribuido_por: adminNome,
+          },
+        });
+      } catch {
+        // notificação opcional
+      }
+
+      setTecnicoSelecionadoPorRow((prev) => {
+        const next = { ...prev };
+        delete next[row.id];
+        return next;
+      });
+      carregar();
+    } catch (e) {
+      alert(e.message || String(e));
+    } finally {
+      setSavingId(null);
+    }
+  }
 
   async function assumirTarefa(row) {
     if (!row || savingId) return;
@@ -168,13 +257,51 @@ export default function Pendentes() {
                 <span>Módulo: {r.modulo}</span>
               </div>
 
-              <button
-                style={{ ...styles.btn, opacity: savingId === r.id ? 0.65 : 1 }}
-                disabled={savingId !== null}
-                onClick={() => assumirTarefa(r)}
-              >
-                {savingId === r.id ? "Assumindo..." : "Assumir tarefa"}
-              </button>
+              <div style={styles.cardActions}>
+                <button
+                  style={{ ...styles.btn, opacity: savingId === r.id ? 0.65 : 1 }}
+                  disabled={savingId !== null}
+                  onClick={() => assumirTarefa(r)}
+                >
+                  {savingId === r.id ? "Salvando..." : "Assumir tarefa"}
+                </button>
+
+                {isAdmin && (
+                  <div style={styles.assignBox}>
+                    <select
+                      value={tecnicoSelecionadoPorRow[r.id] || ""}
+                      disabled={savingId !== null}
+                      onChange={(e) =>
+                        setTecnicoSelecionadoPorRow((prev) => ({
+                          ...prev,
+                          [r.id]: e.target.value,
+                        }))
+                      }
+                      style={styles.assignSelect}
+                    >
+                      <option value="">Selecionar técnico...</option>
+                      {tecnicos.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nome}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={savingId !== null || !tecnicoSelecionadoPorRow[r.id]}
+                      onClick={() => atribuirParaTecnico(r)}
+                      style={{
+                        ...styles.assignBtn,
+                        opacity: savingId !== null || !tecnicoSelecionadoPorRow[r.id] ? 0.55 : 1,
+                        cursor: savingId !== null || !tecnicoSelecionadoPorRow[r.id] ? "not-allowed" : "pointer",
+                      }}
+                    >
+                      <UserPlus size={14} />
+                      <span>{savingId === r.id ? "Atribuindo..." : "Atribuir"}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -229,6 +356,42 @@ const styles = {
     color: "#64748b",
     flexWrap: "wrap",
     marginBottom: 12,
+  },
+  cardActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    flexWrap: "wrap",
+  },
+  assignBox: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+    paddingLeft: 10,
+    borderLeft: "1px solid #e2e8f0",
+  },
+  assignSelect: {
+    padding: "7px 11px",
+    borderRadius: 10,
+    border: "1px solid #cbd5e1",
+    fontSize: 13,
+    color: "#1e293b",
+    background: "#f8fafc",
+    minWidth: 185,
+  },
+  assignBtn: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 6,
+    background: "#2563eb",
+    color: "#fff",
+    border: "none",
+    borderRadius: 10,
+    padding: "8px 14px",
+    fontWeight: 700,
+    fontSize: 13,
+    boxShadow: "0 1px 2px 0 rgba(0,0,0,0.05)",
   },
   btn: {
     background: "#16a34a",

@@ -146,7 +146,11 @@ export function NotificationsPopover() {
             const isReprovado = n.tipo === 'qa_reprovado' || n.dados_extras?.acao === 'reprovacao'
             const isAprovado = n.tipo === 'qa_aprovado' || n.dados_extras?.acao === 'aprovacao'
             const isCorrigido = n.tipo === 'qa_corrigido' || n.dados_extras?.acao === 'correcao_retorno'
-            const isTransferido = n.tipo === 'qa_transferido' || n.dados_extras?.acao === 'transferencia'
+            const isTransferido =
+              n.tipo === 'qa_transferido' ||
+              n.tipo === 'tarefa_atribuida' ||
+              n.dados_extras?.acao === 'transferencia' ||
+              n.dados_extras?.acao === 'atribuicao'
 
             if (isReprovado || isAprovado || isTransferido) {
               // Notificação de tela reprovada, aprovada ou transferida: destinada ao técnico responsável pela tela
@@ -617,6 +621,9 @@ export function NotificationsPopover() {
       return ehTecnicoDaTela
         ? { rota: `/dev/tarefas${consulta(true)}`, rotulo: 'Abrir o erro desta tela' }
         : { rota: `/dev/qa${consulta(true)}`, rotulo: 'Abrir esta tela no QA' }
+    }
+    if (n?.tipo === 'tarefa_atribuida' || d?.acao === 'atribuicao') {
+      return { rota: '/dev/tarefas', rotulo: 'Abrir em Minhas Tarefas' }
     }
     if (n?.tipo === 'qa_transferido') {
       const ehTecnicoDaTela = isTecnico || (!!d.tecnico_id && d.tecnico_id === currentUser?.id)
