@@ -171,6 +171,7 @@ export default function QATestes() {
   const [tituloCenario, setTituloCenario] = useState("");
   const [descricaoCenario, setDescricaoCenario] = useState("");
   const [salvandoCenario, setSalvandoCenario] = useState(false);
+  const [salvandoCrud, setSalvandoCrud] = useState(false);
 
   // Modal de Registro de Erro pelo QA
   const [modalErro, setModalErro] = useState(null); // { cenario, erroTexto, imagens }
@@ -686,6 +687,45 @@ export default function QATestes() {
     });
     setTituloCenario(c.titulo || "");
     setDescricaoCenario(c.descricao || "");
+  }
+
+  const CENARIOS_CRUD_PADRAO = ["Incluir", "Alterar", "Excluir", "Consulta"];
+
+  async function adicionarCenariosCrud(alvo) {
+    if (!alvo?.tela || salvandoCrud || salvandoCenario) return;
+    const existentes = new Set(
+      (cenarios || [])
+        .filter((c) => c.tela === alvo.tela)
+        .map((c) => (c.titulo || "").trim().toLowerCase())
+    );
+    const faltantes = CENARIOS_CRUD_PADRAO.filter((nome) => !existentes.has(nome.toLowerCase()));
+
+    if (faltantes.length === 0) {
+      alert("Todos os cenários CRUD (Incluir, Alterar, Excluir e Consulta) já estão cadastrados nesta tela.");
+      return;
+    }
+
+    setSalvandoCrud(true);
+    try {
+      for (const titulo of faltantes) {
+        await apiPost("/rest/v1/qa_cenarios", {
+          tela: alvo.tela,
+          titulo,
+          descricao: "",
+          status: "PENDENTE",
+          tecnico_id: alvo.tecnico_id || null,
+          tecnico_nome: alvo.tecnico_nome || alvo.tecnico || null,
+          qa_id: user?.id || null,
+          qa_nome: user?.nome || user?.login || "QA"
+        });
+      }
+      setModalCenario(null);
+      await carregar();
+    } catch (e) {
+      alert("Erro ao adicionar cenários CRUD: " + (e.message || String(e)));
+    } finally {
+      setSalvandoCrud(false);
+    }
   }
 
   async function salvarCenario() {
@@ -1443,13 +1483,28 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                                 Cada cenário deve cobrir um caso de uso ou regra de negócio da tela.
                               </p>
                             </div>
-                            <button
-                              onClick={() => abrirModalNovoCenario(t)}
-                              style={styles.btnAddCenario}
-                            >
-                              <PlusCircle size={16} />
-                              Adicionar Cenário de Teste
-                            </button>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => adicionarCenariosCrud(t)}
+                                disabled={salvandoCrud}
+                                title="Adicionar de uma vez: Incluir, Alterar, Excluir e Consulta"
+                                style={{
+                                  ...styles.btnAddCrud,
+                                  opacity: salvandoCrud ? 0.6 : 1,
+                                }}
+                              >
+                                <PlusCircle size={15} />
+                                {salvandoCrud ? "Adicionando CRUD..." : "Adicionar CRUD"}
+                              </button>
+                              <button
+                                onClick={() => abrirModalNovoCenario(t)}
+                                style={styles.btnAddCenario}
+                              >
+                                <PlusCircle size={16} />
+                                Adicionar Cenário de Teste
+                              </button>
+                            </div>
                           </div>
 
                           {cenariosDaTela.length === 0 ? (
@@ -1742,10 +1797,25 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                       Cada cenário deve cobrir um caso de uso ou regra de negócio da tela.
                     </p>
                   </div>
-                  <button onClick={() => abrirModalNovoCenario(t)} style={styles.btnAddCenario}>
-                    <PlusCircle size={16} />
-                    Adicionar Cenário de Teste
-                  </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      onClick={() => adicionarCenariosCrud(t)}
+                      disabled={salvandoCrud}
+                      title="Adicionar de uma vez: Incluir, Alterar, Excluir e Consulta"
+                      style={{
+                        ...styles.btnAddCrud,
+                        opacity: salvandoCrud ? 0.6 : 1,
+                      }}
+                    >
+                      <PlusCircle size={15} />
+                      {salvandoCrud ? "Adicionando CRUD..." : "Adicionar CRUD"}
+                    </button>
+                    <button onClick={() => abrirModalNovoCenario(t)} style={styles.btnAddCenario}>
+                      <PlusCircle size={16} />
+                      Adicionar Cenário de Teste
+                    </button>
+                  </div>
                 </div>
 
                 {cenariosDaTela.length === 0 ? (
@@ -1940,6 +2010,28 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
               </div>
 
               <div style={styles.modalBody}>
+                {!modalCenario.cenarioId && (
+                  <div style={styles.crudShortcutBox}>
+                    <div style={{ fontSize: 12, color: "#1e3a8a", fontWeight: 600 }}>
+                      Cadastro rápido de tela padrão:
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => adicionarCenariosCrud(modalCenario)}
+                      disabled={salvandoCrud || salvandoCenario}
+                      style={{
+                        ...styles.btnCrudModal,
+                        opacity: salvandoCrud || salvandoCenario ? 0.6 : 1,
+                      }}
+                    >
+                      <PlusCircle size={15} />
+                      {salvandoCrud
+                        ? "Adicionando CRUD..."
+                        : "Adicionar CRUD completo (Incluir, Alterar, Excluir, Consulta)"}
+                    </button>
+                  </div>
+                )}
+
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>
                     O que será testado? (Título / Objetivo) <span style={{ color: "red" }}>*</span>
@@ -2624,6 +2716,43 @@ const styles = {
     fontSize: 12,
     fontWeight: 700,
     cursor: "pointer"
+  },
+  btnAddCrud: {
+    display: "flex",
+    alignItems: "center",
+    gap: 6,
+    background: "#eff6ff",
+    color: "#1d4ed8",
+    border: "1px solid #bfdbfe",
+    borderRadius: 8,
+    padding: "7px 12px",
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: "pointer"
+  },
+  crudShortcutBox: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    padding: "12px 14px",
+    borderRadius: 10,
+    background: "#eff6ff",
+    border: "1px solid #bfdbfe",
+    marginBottom: 4,
+  },
+  btnCrudModal: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    padding: "9px 14px",
+    borderRadius: 8,
+    border: "none",
+    background: "#2563eb",
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: "pointer",
   },
   emptyCenarios: {
     background: "#fff",
