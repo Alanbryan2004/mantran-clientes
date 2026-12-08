@@ -7,8 +7,9 @@ import { EditarClienteModal } from '../components/EditarClienteModal'
 import { UsuariosModal } from '../components/UsuariosModal'
 import { ModulosModal } from '../components/ModulosModal'
 import { NovaBaseModal } from '../components/NovaBaseModal'
+import { CnpjsBaseModal } from '../components/CnpjsBaseModal'
 import { Plus, Search, Database, ShoppingBag, Briefcase, Layers, Package, Globe } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, type BaseCnpj } from '../lib/api'
 import { isReadOnlyUser } from '../lib/auth'
 import clsx from 'clsx'
 
@@ -22,6 +23,10 @@ export function Clientes() {
 
   const [isUsuariosOpen, setIsUsuariosOpen] = useState(false)
   const [isModulosOpen, setIsModulosOpen] = useState(false)
+  const [isCnpjsOpen, setIsCnpjsOpen] = useState(false)
+  const [cnpjsBaseNome, setCnpjsBaseNome] = useState('')
+  const [cnpjsEmpresaNome, setCnpjsEmpresaNome] = useState('')
+  const [baseCnpjsList, setBaseCnpjsList] = useState<BaseCnpj[]>([])
   const [isEditModalOpen, setIsEditModalOpen] = useState(false)
   const [clienteToEdit, setClienteToEdit] = useState<BaseMantran | null>(null)
   
@@ -65,9 +70,29 @@ export function Clientes() {
 
   const availableBases = clientes.filter(c => !c.empresa)
 
+  const cnpjsCountByBase = baseCnpjsList.reduce<Record<string, number>>((acc, item) => {
+    acc[item.nome_base] = (acc[item.nome_base] || 0) + 1
+    return acc
+  }, {})
+
+  const cnpjsByBase = baseCnpjsList.reduce<Record<string, BaseCnpj[]>>((acc, item) => {
+    if (!acc[item.nome_base]) acc[item.nome_base] = []
+    acc[item.nome_base].push(item)
+    return acc
+  }, {})
+
   const filteredClientes = clientes.filter(c => {
-    const matchesSearch = c.id.toLowerCase().includes(searchQuery.toLowerCase()) || 
-      (c.empresa && c.empresa.toLowerCase().includes(searchQuery.toLowerCase()))
+    const q = searchQuery.trim().toLowerCase()
+    const qDigits = q.replace(/\D/g, '')
+    const cnpjsDaBase = cnpjsByBase[c.id] || []
+    const matchesCnpjOuAgency = !!q && cnpjsDaBase.some(item =>
+      (qDigits.length >= 3 && item.cnpj.includes(qDigits)) ||
+      (item.agency_id || '').toLowerCase().includes(q)
+    )
+    const matchesSearch = !q ||
+      c.id.toLowerCase().includes(q) ||
+      (c.empresa && c.empresa.toLowerCase().includes(q)) ||
+      matchesCnpjOuAgency
     
     const matchesTipo = tipoFilter === 'TODOS' || 
       (tipoFilter === 'MANTRANWEB' ? (c.clienteDbId ? mantranWebIds.has(c.clienteDbId) : false) : (
@@ -142,6 +167,16 @@ export function Clientes() {
     setSelectedClienteNome(nome)
     setSelectedClienteTipo(tipo || '')
     setIsModulosOpen(true)
+  }
+
+  const handleOpenCnpjs = (baseNome: string, empresaNome: string) => {
+    setCnpjsBaseNome(baseNome)
+    setCnpjsEmpresaNome(empresaNome)
+    setIsCnpjsOpen(true)
+  }
+
+  const reloadBaseCnpjs = () => {
+    api.getAllBaseCnpjs().then(setBaseCnpjsList).catch(() => {})
   }
 
   const handleVisualizarAditivo = async (cliente: BaseMantran) => {
@@ -247,11 +282,13 @@ export function Clientes() {
   const fetchBases = async () => {
     setLoading(true)
     try {
-      const [data, webIds] = await Promise.all([
+      const [data, webIds, cnpjsAll] = await Promise.all([
         api.getBasesWithClientes(),
-        api.getClientesMantranWebIds().catch(() => new Set<string>())
+        api.getClientesMantranWebIds().catch(() => new Set<string>()),
+        api.getAllBaseCnpjs().catch(() => [] as BaseCnpj[])
       ])
       if (webIds) setMantranWebIds(webIds)
+      setBaseCnpjsList(cnpjsAll || [])
 
       if (data) {
         const mappedData: BaseMantran[] = data.map((b: any) => {
@@ -425,7 +462,7 @@ export function Clientes() {
             <Search className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input 
               type="text" 
-              placeholder="Pesquisar base ou empresa..."
+              placeholder="Pesquisar base, empresa, CNPJ..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="input-field pl-10 w-full"
@@ -461,6 +498,8 @@ export function Clientes() {
           <ClientesTable 
             clientes={filteredClientes} 
             mantranWebIds={mantranWebIds}
+            cnpjsCountByBase={cnpjsCountByBase}
+            onOpenCnpjs={handleOpenCnpjs}
             onOpenUsuarios={handleOpenUsuarios}
             onOpenModulos={handleOpenModulos}
             onEdit={handleEditCliente}
@@ -506,6 +545,14 @@ export function Clientes() {
         clienteId={selectedClienteId}
         clienteNome={selectedClienteNome}
         clienteTipo={selectedClienteTipo}
+      />
+
+      <CnpjsBaseModal
+        isOpen={isCnpjsOpen}
+        onClose={() => setIsCnpjsOpen(false)}
+        baseNome={cnpjsBaseNome}
+        empresaNome={cnpjsEmpresaNome}
+        onChanged={reloadBaseCnpjs}
       />
     </div>
   )

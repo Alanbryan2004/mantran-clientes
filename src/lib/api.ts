@@ -469,6 +469,98 @@ export const api = {
     return data
   },
 
+  // --- CNPJs e Agency ID por Base (tabela base_cnpjs) ---
+  async getAllBaseCnpjs(): Promise<BaseCnpj[]> {
+    const { data, error } = await supabase
+      .from('base_cnpjs')
+      .select('*')
+      .eq('ativo', true)
+      .order('cnpj', { ascending: true })
+      .limit(5000)
+
+    if (error) throw error
+    return (data || []) as BaseCnpj[]
+  },
+
+  async getCnpjsByBase(nomeBase: string): Promise<BaseCnpj[]> {
+    const { data, error } = await supabase
+      .from('base_cnpjs')
+      .select('*')
+      .eq('nome_base', nomeBase)
+      .eq('ativo', true)
+      .order('cnpj', { ascending: true })
+
+    if (error) throw error
+    return (data || []) as BaseCnpj[]
+  },
+
+  async insertBaseCnpj(payload: { nome_base: string; cnpj: string; agency_id?: string | null }): Promise<BaseCnpj> {
+    const cnpjLimpo = String(payload.cnpj || '').replace(/\D/g, '')
+    const agencyLimpo = payload.agency_id?.trim() || null
+    const row: Record<string, any> = {
+      nome_base: payload.nome_base.trim(),
+      cnpj: cnpjLimpo,
+      ativo: true,
+    }
+    if (agencyLimpo !== null) {
+      row.agency_id = agencyLimpo
+    }
+
+    let { data, error } = await supabase
+      .from('base_cnpjs')
+      .insert(row)
+      .select('*')
+      .single()
+
+    if (error && /agency_id/i.test(error.message || '')) {
+      if (agencyLimpo) {
+        throw new Error('A coluna "agency_id" ainda não existe na tabela base_cnpjs. Execute o script SQL no Supabase primeiro.')
+      }
+      const { agency_id: _, ...semAgency } = row
+      ; ({ data, error } = await supabase.from('base_cnpjs').insert(semAgency).select('*').single())
+    }
+    if (error) {
+      if (error.code === '23505') {
+        throw new Error('Este CNPJ já está cadastrado para esta base.')
+      }
+      throw error
+    }
+    return data as BaseCnpj
+  },
+
+  async updateBaseCnpj(id: string, payload: { agency_id?: string | null; cnpj?: string }): Promise<BaseCnpj> {
+    const patch: Record<string, any> = { updated_at: new Date().toISOString() }
+    if (payload.agency_id !== undefined) patch.agency_id = payload.agency_id?.trim() || null
+    if (payload.cnpj !== undefined) patch.cnpj = String(payload.cnpj || '').replace(/\D/g, '')
+
+    const { data, error } = await supabase
+      .from('base_cnpjs')
+      .update(patch)
+      .eq('id', id)
+      .select('*')
+      .single()
+
+    if (error) {
+      if (/agency_id/i.test(error.message || '')) {
+        throw new Error('A coluna "agency_id" ainda não existe na tabela base_cnpjs. Execute o script SQL no Supabase primeiro.')
+      }
+      if (error.code === '23505') {
+        throw new Error('Este CNPJ já está cadastrado para esta base.')
+      }
+      throw error
+    }
+    return data as BaseCnpj
+  },
+
+  async deleteBaseCnpj(id: string): Promise<void> {
+    const { error } = await supabase
+      .from('base_cnpjs')
+      .delete()
+      .eq('id', id)
+
+    if (error) throw error
+  },
+
   async updateBase(baseId: string, updates: any) {
     const { error } = await supabase
       .from('bases')
@@ -7206,6 +7298,16 @@ function normalizarAcademiaVideo(row: any): AcademiaVideo {
     : []
   const tipos = normalizarTiposClienteAcademia(row?.tipos_cliente)
   return { ...row, modulos: lista, tipos_cliente: tipos } as AcademiaVideo
+}
+
+export interface BaseCnpj {
+  id: string
+  nome_base: string
+  cnpj: string
+  agency_id?: string | null
+  ativo?: boolean
+  created_at?: string
+  updated_at?: string
 }
 
 export interface AcademiaVideo {

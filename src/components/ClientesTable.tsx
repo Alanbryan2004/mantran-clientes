@@ -1,11 +1,13 @@
 import type { BaseMantran } from '../data/mockBases'
 import { isReadOnlyUser } from '../lib/auth'
 import clsx from 'clsx'
-import { Users, Blocks, Pencil, Trash2, Eye, Paperclip, Globe } from 'lucide-react'
+import { Users, Blocks, Pencil, Trash2, Eye, Paperclip, Globe, Building2 } from 'lucide-react'
 
 interface ClientesTableProps {
   clientes: BaseMantran[]
   mantranWebIds?: Set<string>
+  cnpjsCountByBase?: Record<string, number>
+  onOpenCnpjs: (baseNome: string, empresaNome: string) => void
   onOpenUsuarios: (clienteDbId: string, clienteNome: string, baseId: string) => void
   onOpenModulos: (clienteDbId: string, clienteNome: string, clienteTipo?: string) => void
   onEdit: (cliente: BaseMantran) => void
@@ -13,7 +15,7 @@ interface ClientesTableProps {
   onVisualizarAditivo?: (cliente: BaseMantran) => void
 }
 
-export function ClientesTable({ clientes, mantranWebIds, onOpenUsuarios, onOpenModulos, onEdit, onDelete, onVisualizarAditivo }: ClientesTableProps) {
+export function ClientesTable({ clientes, mantranWebIds, cnpjsCountByBase, onOpenCnpjs, onOpenUsuarios, onOpenModulos, onEdit, onDelete, onVisualizarAditivo }: ClientesTableProps) {
   
   const getBadgeStyle = (col: string, value: string) => {
     if (!value) return ''
@@ -47,6 +49,7 @@ export function ClientesTable({ clientes, mantranWebIds, onOpenUsuarios, onOpenM
           <tr>
             <th className="px-4 py-3 font-semibold">BASES</th>
             <th className="px-4 py-3 font-semibold">EMPRESA</th>
+            <th className="px-2 py-3 font-semibold text-center w-16">CNPJ</th>
             <th className="px-4 py-3 font-semibold text-center">TIPO</th>
             <th className="px-4 py-3 font-semibold text-center">USUÁRIOS</th>
             <th className="px-4 py-3 font-semibold text-center">MÓDULOS</th>
@@ -81,6 +84,33 @@ export function ClientesTable({ clientes, mantranWebIds, onOpenUsuarios, onOpenM
                     </span>
                   )}
                 </div>
+              </td>
+
+              {/* Coluna compacta CNPJ / Agency ID */}
+              <td className="px-2 py-2 text-center whitespace-nowrap">
+                {(() => {
+                  const qtd = cnpjsCountByBase?.[cliente.id] || 0
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCnpjs(cliente.id, cliente.empresa || '')}
+                      title={
+                        qtd > 0
+                          ? `${qtd} CNPJ(s) vinculado(s) a ${cliente.id} — clique para ver CNPJs e Agency ID`
+                          : `Ver ou cadastrar CNPJs e Agency ID de ${cliente.id}`
+                      }
+                      className={clsx(
+                        "px-2 py-1 rounded text-xs font-semibold transition-colors inline-flex items-center gap-1 cursor-pointer border",
+                        qtd > 0
+                          ? "bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20"
+                          : "bg-slate-800/80 text-slate-400 border-slate-700/70 hover:text-amber-300 hover:bg-slate-700"
+                      )}
+                    >
+                      <Building2 className="w-3.5 h-3.5 shrink-0" />
+                      {qtd > 0 && <span className="font-mono text-[11px] leading-none">{qtd}</span>}
+                    </button>
+                  )
+                })()}
               </td>
               
               {['tipo'].map((col) => {
