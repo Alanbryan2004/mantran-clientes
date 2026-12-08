@@ -188,10 +188,35 @@ export default function QATestes() {
   const [transferindo, setTransferindo] = useState(false);
 
   const tecnicosDisponiveis = useMemo(() => {
-    return (usuarios || []).filter(
-      (u) => u.e_tecnico === true || (u.perfil || "").trim().toLowerCase().includes("tecnico")
-    );
+    return (usuarios || []).filter((u) => {
+      const perfil = (u.perfil || "").trim().toLowerCase();
+      if (perfil === "cliente") return false;
+      return u.e_tecnico === true || perfil.includes("tecnico");
+    });
   }, [usuarios]);
+
+  // Lista para o filtro de técnicos: técnicos ativos da empresa + eventuais ex-técnicos
+  // que ainda constam como autores de telas finalizadas (ex.: Diego), nunca empresas/clientes.
+  const opcoesFiltroTecnicos = useMemo(() => {
+    const nomes = new Map(); // lower -> { key, id?, nome }
+    for (const u of tecnicosDisponiveis) {
+      if (!u.nome) continue;
+      nomes.set(u.nome.trim().toLowerCase(), { key: u.id, id: u.id, nome: u.nome.trim() });
+    }
+    const idsAtivos = new Set(tecnicosDisponiveis.map((u) => u.id));
+    for (const t of telas || []) {
+      for (const tb of t.tabelas || []) {
+        if (tb.tecnico_id && idsAtivos.has(tb.tecnico_id)) continue;
+        const nome = (tb.tecnico_nome || "").trim();
+        if (!nome || nome.toLowerCase() === "sem técnico") continue;
+        const lower = nome.toLowerCase();
+        if (!nomes.has(lower)) {
+          nomes.set(lower, { key: `hist_${lower}`, id: tb.tecnico_id || null, nome });
+        }
+      }
+    }
+    return Array.from(nomes.values()).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [tecnicosDisponiveis, telas]);
 
   function abrirModalTransferir(telaObj, e) {
     if (e) e.stopPropagation();
@@ -365,19 +390,24 @@ export default function QATestes() {
       setCenarios(dataCenarios || []);
       setNotifsQa(dataNotifsQa || []);
 
+      const usuarioNomePorId = new Map(
+        (dataUsuarios || []).map((u) => [u.id, u.nome])
+      );
+
       // Agrupa tarefas por Tela (exclui telas de Arquitetura, pois são aprovadas automaticamente sem QA)
       const mapaTelas = {};
       for (const t of dataTarefas || []) {
         if ((t.tipo_tabela || "").trim().toLowerCase() === "arquitetura") continue;
         const nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim();
         if (!nomeTela) continue;
+        const nomeTecResolvido = (t.tecnico_id && usuarioNomePorId.get(t.tecnico_id)) || t.tecnico_nome;
         if (!mapaTelas[nomeTela]) {
           mapaTelas[nomeTela] = {
             tela: nomeTela,
             modulo: t.modulo || "Geral",
             tabelas: [],
             tecnico_id: t.tecnico_id,
-            tecnico_nome: t.tecnico_nome,
+            tecnico_nome: nomeTecResolvido,
             tecnicos: new Set(),
             tecnicos_ids: new Set(),
             endpoints: new Set(),
@@ -386,10 +416,10 @@ export default function QATestes() {
         }
 
         mapaTelas[nomeTela].tabelas.push(t);
-        if (t.tecnico_nome) mapaTelas[nomeTela].tecnicos.add(t.tecnico_nome);
+        if (nomeTecResolvido) mapaTelas[nomeTela].tecnicos.add(nomeTecResolvido);
         if (t.tecnico_id) mapaTelas[nomeTela].tecnicos_ids.add(t.tecnico_id);
         if (t.tecnico_id && !mapaTelas[nomeTela].tecnico_id) mapaTelas[nomeTela].tecnico_id = t.tecnico_id;
-        if (t.tecnico_nome && !mapaTelas[nomeTela].tecnico_nome) mapaTelas[nomeTela].tecnico_nome = t.tecnico_nome;
+        if (nomeTecResolvido && !mapaTelas[nomeTela].tecnico_nome) mapaTelas[nomeTela].tecnico_nome = nomeTecResolvido;
         if (t.data_fim_real) {
           if (!mapaTelas[nomeTela].data_fim_real || toTimestampMs(t.data_fim_real) > toTimestampMs(mapaTelas[nomeTela].data_fim_real)) {
             mapaTelas[nomeTela].data_fim_real = t.data_fim_real;
@@ -610,16 +640,23 @@ export default function QATestes() {
 
   // Lista filtrada
   const telasFiltradas = useMemo(() => {
+    const qTec = buscaTecnico.trim().toLowerCase();
+    const tecSelecionado = buscaTecnico
+      ? opcoesFiltroTecnicos.find((o) => o.nome.toLowerCase() === qTec)
+      : null;
+
     return telas.filter((t) => {
       const matchTela = t.tela.toLowerCase().includes(buscaTela.toLowerCase());
-      const matchTecnico = buscaTecnico ? t.tecnico.toLowerCase().includes(buscaTecnico.toLowerCase()) : true;
+      const matchTecnico = !buscaTecnico
+        || (tecSelecionado?.id && (t.tecnicos_ids || []).includes(tecSelecionado.id))
+        || (t.tecnico || "").toLowerCase().includes(qTec);
       const { status } = calcularStatusTela(t.tela);
       const matchStatus = filtroStatus === "TODOS" || status === filtroStatus;
       const matchQa = apenasMinhasHomologacoes ? souOQaDaTela(t.tela) : true;
       const matchMeuTecnico = apenasMinhasTelasTecnico ? souOTecnicoDaTela(t) : true;
       return matchTela && matchTecnico && matchStatus && matchQa && matchMeuTecnico;
     });
-  }, [telas, cenarios, buscaTela, buscaTecnico, filtroStatus, apenasMinhasHomologacoes, apenasMinhasTelasTecnico, user]);
+  }, [telas, cenarios, opcoesFiltroTecnicos, buscaTela, buscaTecnico, filtroStatus, apenasMinhasHomologacoes, apenasMinhasTelasTecnico, user]);
 
   // Tela atualmente selecionada para a VISÃO DE DETALHE (separada da lista).
   // telaExpandida guarda o NOME da tela; aqui resolvemos o objeto completo.
@@ -1181,8 +1218,8 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                   style={styles.selectFilter}
                 >
                   <option value="">Todos os Técnicos</option>
-                  {usuarios.map((u) => (
-                    <option key={u.id} value={u.nome}>
+                  {opcoesFiltroTecnicos.map((u) => (
+                    <option key={u.key} value={u.nome}>
                       {u.nome}
                     </option>
                   ))}
