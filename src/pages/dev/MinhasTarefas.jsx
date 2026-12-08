@@ -16,6 +16,8 @@ export default function MinhasTarefas() {
   const [erro, setErro] = useState("");
   const [busyId, setBusyId] = useState(null);
   const [now, setNow] = useState(Date.now());
+  const [filtroCard, setFiltroCard] = useState("pendentes"); // "total" | "pendentes" | "trabalhando" | "concluidas"
+  const [buscaConcluidas, setBuscaConcluidas] = useState("");
 
   // Modal de Análise e Correção de Erros de QA
   const [modalQa, setModalQa] = useState(null); // { tela, tarefa }
@@ -130,16 +132,52 @@ export default function MinhasTarefas() {
     return { total, pendentes, trabalhando, concluidas };
   }, [tarefas, apontAbertos, cenariosQa]);
 
-  // 👉 MOSTRAR SOMENTE TAREFAS NÃO CONCLUÍDAS OU REPROVADAS NO QA
-  // Reprovadas (com apontamento de erro do QA) sempre no TOPO da lista.
+  // Filtra as tarefas conforme o card clicado no topo:
+  // - "pendentes" (padrão): não concluídas ou reprovadas no QA (reprovadas no topo)
+  // - "trabalhando": com apontamento aberto (timer ativo)
+  // - "concluidas": concluídas sem erro de QA
+  // - "total": todas as tarefas do técnico
   const tarefasVisiveis = useMemo(() => {
-    const lista = tarefas.filter((t) => !isConcluida(t) || isReprovadaQa(t));
+    let lista = [];
+    if (filtroCard === "concluidas") {
+      lista = tarefas.filter((t) => isConcluida(t) && !isReprovadaQa(t));
+    } else if (filtroCard === "trabalhando") {
+      lista = tarefas.filter((t) => apontAbertos.includes(t.id));
+    } else if (filtroCard === "total") {
+      lista = [...tarefas];
+    } else {
+      lista = tarefas.filter((t) => !isConcluida(t) || isReprovadaQa(t));
+    }
+
+    const q = buscaConcluidas.trim().toLowerCase();
+    if (q && (filtroCard === "concluidas" || filtroCard === "total")) {
+      lista = lista.filter((t) =>
+        (t.tela || "").toLowerCase().includes(q) ||
+        (t.nome_tabela || "").toLowerCase().includes(q) ||
+        (t.modulo || "").toLowerCase().includes(q)
+      );
+    }
+
     return lista.sort((a, b) => {
+      // No filtro de concluídas, mostra as finalizadas mais recentemente primeiro
+      if (filtroCard === "concluidas") {
+        const da = a.data_fim_real ? new Date(a.data_fim_real).getTime() : 0;
+        const db = b.data_fim_real ? new Date(b.data_fim_real).getTime() : 0;
+        return db - da;
+      }
       const ra = isReprovadaQa(a) ? 1 : 0;
       const rb = isReprovadaQa(b) ? 1 : 0;
-      return rb - ra; // reprovadas (1) antes das demais (0)
+      if (rb !== ra) return rb - ra; // reprovadas (1) sempre no topo
+
+      const ca = isConcluida(a) ? 1 : 0;
+      const cb = isConcluida(b) ? 1 : 0;
+      if (ca !== cb) return ca - cb; // em aberto antes das concluídas (no filtro Total)
+
+      const aa = apontAbertos.includes(a.id) ? 1 : 0;
+      const ab = apontAbertos.includes(b.id) ? 1 : 0;
+      return ab - aa; // trabalhando no topo das abertas
     });
-  }, [tarefas, cenariosQa]);
+  }, [tarefas, cenariosQa, apontAbertos, filtroCard, buscaConcluidas]);
 
   async function iniciar(tarefa) {
     setBusyId(tarefa.id);
@@ -236,7 +274,7 @@ export default function MinhasTarefas() {
         status_teste: "Pendente",
         status_documentacao: "Pendente",
         data_inicio: null,
-        tela: ""
+        tela: (tarefa.tela || "").trim() || tarefa.nome_tabela || ""
       });
       await carregar();
     } catch (e) {
@@ -483,18 +521,76 @@ export default function MinhasTarefas() {
       {!loading && (
         <>
           <div style={styles.grid}>
-            <Card title="Total" value={resumo.total} />
-            <Card title="Pendentes" value={resumo.pendentes} />
-            <Card title="Trabalhando" value={resumo.trabalhando} />
-            <Card title="Concluídas" value={resumo.concluidas} />
+            <Card
+              title="Total"
+              value={resumo.total}
+              active={filtroCard === "total"}
+              accent="#2563eb"
+              onClick={() => setFiltroCard("total")}
+            />
+            <Card
+              title="Pendentes"
+              value={resumo.pendentes}
+              active={filtroCard === "pendentes"}
+              accent="#d97706"
+              onClick={() => setFiltroCard("pendentes")}
+            />
+            <Card
+              title="Trabalhando"
+              value={resumo.trabalhando}
+              active={filtroCard === "trabalhando"}
+              accent="#0284c7"
+              onClick={() => setFiltroCard("trabalhando")}
+            />
+            <Card
+              title="Concluídas"
+              value={resumo.concluidas}
+              active={filtroCard === "concluidas"}
+              accent="#16a34a"
+              onClick={() => setFiltroCard("concluidas")}
+            />
           </div>
+
+          {(filtroCard === "concluidas" || filtroCard === "total") && (
+            <div style={styles.filterInfoBar}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#334155" }}>
+                {filtroCard === "concluidas"
+                  ? `✅ Exibindo telas concluídas (${tarefasVisiveis.length})`
+                  : `📋 Exibindo todas as suas telas (${tarefasVisiveis.length})`}
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <input
+                  type="text"
+                  value={buscaConcluidas}
+                  onChange={(e) => setBuscaConcluidas(e.target.value)}
+                  placeholder="🔍 Filtrar por tela ou módulo..."
+                  style={styles.searchConcluidasInput}
+                />
+                {buscaConcluidas && (
+                  <button
+                    type="button"
+                    onClick={() => setBuscaConcluidas("")}
+                    style={styles.btnLimparBusca}
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div style={{ height: 16 }} />
 
           <div style={styles.list}>
             {tarefasVisiveis.length === 0 ? (
               <div style={{ padding: 14, color: "#6b7280" }}>
-                Nenhuma tarefa pendente 🎉
+                {filtroCard === "concluidas"
+                  ? "Nenhuma tarefa concluída encontrada."
+                  : filtroCard === "trabalhando"
+                  ? "Nenhuma tarefa em andamento no momento."
+                  : filtroCard === "total"
+                  ? "Nenhuma tarefa atribuída."
+                  : "Nenhuma tarefa pendente 🎉"}
               </div>
             ) : (
               tarefasVisiveis.map((t) => {
@@ -502,6 +598,7 @@ export default function MinhasTarefas() {
                 const concl = isConcluida(t);
                 const errosQa = getErrosQaDaTarefa(t);
                 const isReprovada = errosQa.length > 0;
+                const isFinalizadaOk = concl && !isReprovada;
                 const podeFinalizar =
                   t.status_api === "Finalizado" &&
                   t.status_teste === "Finalizado" &&
@@ -512,8 +609,9 @@ export default function MinhasTarefas() {
                     key={t.id} 
                     style={{
                       ...styles.taskCard,
-                      borderColor: isReprovada ? "#fca5a5" : "#eee",
-                      boxShadow: isReprovada ? "0 0 0 1px #ef4444, 0 4px 6px -1px rgba(239, 68, 68, 0.1)" : "none"
+                      borderColor: isReprovada ? "#fca5a5" : isFinalizadaOk ? "#bbf7d0" : "#e2e8f0",
+                      background: isFinalizadaOk ? "#f8fffb" : "#fff",
+                      boxShadow: isReprovada ? "0 0 0 1px #ef4444, 0 4px 6px -1px rgba(239, 68, 68, 0.1)" : "0 1px 3px 0 rgba(0, 0, 0, 0.05)"
                     }}
                   >
                     {/* ALERTA / BANNER SE A TELA ESTIVER REPROVADA PELO QA */}
@@ -564,11 +662,17 @@ export default function MinhasTarefas() {
                           )}
                         </div>
                         <div style={styles.taskSub}>
-                          Tela: <b>{t.tela}</b> | Tipo: <b>{t.tipo_tabela}</b> | Nível:{" "}
+                          Tela: <b>{t.tela || t.nome_tabela}</b> | Tipo: <b>{t.tipo_tabela}</b> | Nível:{" "}
                           <b>{t.nivel_api}</b> | Campos: <b>{t.qtd_campos}</b>
                         </div>
                         <div style={styles.taskSub}>
                           Módulo: <b>{t.modulo}</b>
+                          {isFinalizadaOk && t.data_fim_real && (
+                            <>
+                              {" "} | Finalizada em:{" "}
+                              <b>{new Date(t.data_fim_real).toLocaleDateString("pt-BR")}</b>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -584,16 +688,50 @@ export default function MinhasTarefas() {
                               }, 0) / 1000) / 3600
                           )}
                         </div>
-                        <div style={styles.statePill}>
-                          {aberto ? "Em andamento" : "Pausada"}
+                        <div
+                          style={{
+                            ...styles.statePill,
+                            ...(isFinalizadaOk
+                              ? {
+                                  background: "#dcfce7",
+                                  borderColor: "#86efac",
+                                  color: "#166534",
+                                }
+                              : aberto
+                              ? {
+                                  background: "#e0f2fe",
+                                  borderColor: "#7dd3fc",
+                                  color: "#075985",
+                                }
+                              : {}),
+                          }}
+                        >
+                          {isFinalizadaOk ? "Concluída" : aberto ? "Em andamento" : "Pausada"}
                         </div>
                       </div>
                     </div>
 
-                    {/* Quando REPROVADA pelo QA (devolução de erro), ocultamos os
+                    {/* Visualização limpa para tarefas já concluídas */}
+                    {isFinalizadaOk && (
+                      <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                          <span style={styles.concluidaBadge}>✔ API: {t.status_api}</span>
+                          <span style={styles.concluidaBadge}>✔ Teste: {t.status_teste}</span>
+                          <span style={styles.concluidaBadge}>✔ Doc: {t.status_documentacao}</span>
+                        </div>
+                        {t.observacoes && (
+                          <div style={styles.concluidaObs}>
+                            <strong>Observações:</strong> {t.observacoes}
+                          </div>
+                        )}
+                        <EndpointsEditor tarefa={t} setErro={setErro} />
+                      </div>
+                    )}
+
+                    {/* Quando REPROVADA pelo QA (devolução de erro) ou já CONCLUÍDA, ocultamos os
                         controles de produção (ações, status API/Teste/Doc, observações
-                        e endpoints). O técnico age pelo banner "Ver Erro e Revalidar". */}
-                    {!isReprovada && (
+                        e endpoints editáveis de produção). */}
+                    {!isReprovada && !isFinalizadaOk && (
                       <>
                         <div style={styles.actions}>
                           <button
@@ -1106,12 +1244,42 @@ function StatusSelect({ label, value, onChange }) {
   );
 }
 
-function Card({ title, value }) {
+function Card({ title, value, active, accent = "#2563eb", onClick }) {
   return (
-    <div style={styles.card}>
-      <div style={styles.cardTitle}>{title}</div>
-      <div style={styles.cardValue}>{value}</div>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        ...styles.card,
+        cursor: "pointer",
+        textAlign: "left",
+        width: "100%",
+        transition: "all 0.15s ease",
+        borderColor: active ? accent : "#e2e8f0",
+        boxShadow: active
+          ? `0 0 0 2px ${accent}26, 0 4px 10px -2px rgba(15, 23, 42, 0.08)`
+          : "0 1px 3px 0 rgba(0, 0, 0, 0.05)",
+        background: active ? `${accent}0d` : "#fff",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <div style={{ ...styles.cardTitle, color: active ? accent : "#64748b" }}>{title}</div>
+        <span
+          style={{
+            fontSize: 10,
+            fontWeight: 700,
+            color: active ? accent : "#94a3b8",
+            background: active ? `${accent}18` : "#f8fafc",
+            border: `1px solid ${active ? `${accent}40` : "#e2e8f0"}`,
+            padding: "2px 7px",
+            borderRadius: 999,
+          }}
+        >
+          {active ? "Ativo" : "Ver"}
+        </span>
+      </div>
+      <div style={{ ...styles.cardValue, color: active ? accent : "#0f172a" }}>{value}</div>
+    </button>
   );
 }
 
@@ -1148,6 +1316,57 @@ const styles = {
   card: { background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, padding: "16px 20px", boxShadow: "0 1px 3px 0 rgba(0, 0, 0, 0.05)" },
   cardTitle: { fontSize: 11, fontWeight: 700, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" },
   cardValue: { fontSize: 26, fontWeight: 900, color: "#0f172a", marginTop: 4 },
+
+  filterInfoBar: {
+    marginTop: 12,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    flexWrap: "wrap",
+    padding: "10px 14px",
+    background: "#f8fafc",
+    border: "1px solid #e2e8f0",
+    borderRadius: 12,
+  },
+  searchConcluidasInput: {
+    padding: "7px 12px",
+    borderRadius: 9,
+    border: "1px solid #cbd5e1",
+    fontSize: 12,
+    minWidth: 220,
+    outline: "none",
+    background: "#fff",
+    color: "#0f172a",
+  },
+  btnLimparBusca: {
+    padding: "6px 10px",
+    borderRadius: 8,
+    border: "1px solid #cbd5e1",
+    background: "#fff",
+    color: "#475569",
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  concluidaBadge: {
+    fontSize: 11,
+    fontWeight: 700,
+    padding: "4px 10px",
+    borderRadius: 8,
+    background: "#ecfdf5",
+    border: "1px solid #a7f3d0",
+    color: "#065f46",
+  },
+  concluidaObs: {
+    fontSize: 12,
+    color: "#334155",
+    background: "#f8fafc",
+    border: "1px solid #e2e8f0",
+    borderRadius: 10,
+    padding: "8px 12px",
+    whiteSpace: "pre-wrap",
+  },
 
   list: { display: "flex", flexDirection: "column", gap: 12 },
 
