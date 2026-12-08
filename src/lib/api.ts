@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { sortEtapasWithOrder } from './implantacaoPrazo'
+import { syncCnpjChangeToShopee4PL, removeBaseFromAllProjetos } from './shopee4plSync'
 
 // ----------------------------------------------------
 // Supabase-based API (previously DAB/SQL Server)
@@ -525,10 +526,25 @@ export const api = {
       }
       throw error
     }
-    return data as BaseCnpj
+    const criado = data as BaseCnpj
+    if (criado.agency_id) {
+      await syncCnpjChangeToShopee4PL({
+        nomeBase: criado.nome_base,
+        cnpj: criado.cnpj,
+        agencyId: criado.agency_id,
+        mode: 'upsert',
+      })
+    }
+    return criado
   },
 
   async updateBaseCnpj(id: string, payload: { agency_id?: string | null; cnpj?: string }): Promise<BaseCnpj> {
+    const { data: anterior } = await supabase
+      .from('base_cnpjs')
+      .select('nome_base, cnpj, agency_id')
+      .eq('id', id)
+      .maybeSingle()
+
     const patch: Record<string, any> = { updated_at: new Date().toISOString() }
     if (payload.agency_id !== undefined) patch.agency_id = payload.agency_id?.trim() || null
     if (payload.cnpj !== undefined) patch.cnpj = String(payload.cnpj || '').replace(/\D/g, '')
@@ -549,16 +565,38 @@ export const api = {
       }
       throw error
     }
-    return data as BaseCnpj
+    const atualizado = data as BaseCnpj
+    await syncCnpjChangeToShopee4PL({
+      nomeBase: atualizado.nome_base,
+      cnpj: atualizado.cnpj,
+      agencyId: atualizado.agency_id,
+      previousCnpj: anterior?.cnpj,
+      mode: 'upsert',
+    })
+    return atualizado
   },
 
   async deleteBaseCnpj(id: string): Promise<void> {
+    const { data: anterior } = await supabase
+      .from('base_cnpjs')
+      .select('nome_base, cnpj')
+      .eq('id', id)
+      .maybeSingle()
+
     const { error } = await supabase
       .from('base_cnpjs')
       .delete()
       .eq('id', id)
 
     if (error) throw error
+
+    if (anterior?.nome_base && anterior?.cnpj) {
+      await syncCnpjChangeToShopee4PL({
+        nomeBase: anterior.nome_base,
+        cnpj: anterior.cnpj,
+        mode: 'delete',
+      })
+    }
   },
 
   async updateBase(baseId: string, updates: any) {
@@ -735,6 +773,16 @@ export const api = {
           })
           .eq('empresa_id', clienteId)
       }
+      // 2b. Se ainda houver alguma base vinculada diretamente a este cliente,
+      // remove dos projetos para não deixar sujeira
+      const { data: basesVinculadas } = await supabase
+        .from('bases')
+        .select('id, nome_base')
+        .eq('cliente_id', clienteId)
+
+      for (const b of basesVinculadas || []) {
+        await removeBaseFromAllProjetos(b.id)
+      }
     } catch (e) {
       console.warn('Aviso ao preservar contatos ao excluir cliente:', e)
     }
@@ -783,8 +831,26 @@ export const api = {
     // Entram no histórico (sem senha) e são excluídos junto com a empresa, no passo 9.
     const usuariosPortal = await localizarUsuariosPortalDaEmpresa(clienteId, cliente?.nome_empresa || nomeEmpresa || '')
 
-    // 4. Coletar base vinculada
+    // 4. Coletar base vinculada, CNPJs e participação em projetos (para histórico antes de limpar)
     const baseData = await api.getBaseByName(baseNome).catch(() => null)
+    const baseCnpjsSnapshot = baseNome
+      ? await api.getCnpjsByBase(baseNome).catch(() => [])
+      : []
+    let projetosSnapshot: { projeto_bases: any[]; projeto_dados: any[] } = {
+      projeto_bases: [],
+      projeto_dados: [],
+    }
+    if (baseData?.id) {
+      try {
+        const [{ data: pb }, { data: pd }] = await Promise.all([
+          supabase.from('projeto_bases').select('*').eq('base_id', baseData.id),
+          supabase.from('projeto_dados').select('*').eq('base_id', baseData.id),
+        ])
+        projetosSnapshot = { projeto_bases: pb || [], projeto_dados: pd || [] }
+      } catch (e) {
+        console.warn('Aviso ao coletar snapshot de projetos:', e)
+      }
+    }
 
     // 5. Coletar implantação e checkpoint (se houver)
     let implantacaoSnapshot: any = null
@@ -813,6 +879,8 @@ export const api = {
     const snapshotCompleto = {
       cliente,
       base: baseData,
+      base_cnpjs: baseCnpjsSnapshot,
+      projetos: projetosSnapshot,
       usuarios_gpo: usuariosGpo || [],
       usuarios_portal: usuariosPortal, // acessos de portal removidos (sem senha)
       modulos: modulos || [],
@@ -862,6 +930,18 @@ export const api = {
     // 8. Liberar a base e definir status 'Disponível'
     if (baseData) {
       await api.updateBase(baseData.id, { cliente_id: null, status: 'Disponível' })
+      // 8b. Remover a base de TODOS os projetos ativos (ex.: Shopee 4PL, Migração AWS, etc.)
+      // para não deixar sujeira de clientes excluídos nos projetos
+      await removeBaseFromAllProjetos(baseData.id)
+    }
+
+    // 8c. Limpar os CNPJs/Agency IDs antigos vinculados à base liberada (já arquivados no snapshot)
+    if (baseNome) {
+      try {
+        await supabase.from('base_cnpjs').delete().eq('nome_base', baseNome)
+      } catch (e) {
+        console.warn('Aviso ao limpar base_cnpjs da base liberada:', e)
+      }
     }
 
     // 9. Excluir dependências ativas

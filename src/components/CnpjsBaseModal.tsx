@@ -345,7 +345,7 @@ export function CnpjsBaseModal({
                                 }}
                                 placeholder="Informar Agency ID..."
                                 className={clsx(
-                                  'input-field py-1 px-2.5 text-xs font-mono w-full max-w-[190px]',
+                                  'input-field py-1 px-2.5 text-xs font-mono w-full max-w-[215px]',
                                   mudou && 'border-amber-500/60 focus:border-amber-400'
                                 )}
                               />
@@ -408,7 +408,7 @@ export function CnpjsBaseModal({
         {/* Rodapé */}
         <div className="px-5 py-3 border-t border-slate-800 bg-slate-900/50 flex items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] text-slate-500">
-            Dica: ao digitar um Agency ID, pressione <strong className="text-slate-300">Enter</strong> ou clique em Salvar.
+            Dica: pressione <strong className="text-slate-300">Enter</strong> ou clique em Salvar (múltiplos Agency IDs separados por vírgula). Clientes Shopee sincronizam com o projeto <strong className="text-slate-300">Shopee 4PL</strong>.
           </span>
           <button type="button" onClick={onClose} className="btn-secondary text-xs py-1.5 px-4">
             Fechar

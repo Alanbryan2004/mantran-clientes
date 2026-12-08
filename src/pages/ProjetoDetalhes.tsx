@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, Fragment } from 'react'
+import { useState, useEffect, useMemo, useRef, Fragment } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { 
   ArrowLeft, CheckCircle2, Settings2, Settings, FileSpreadsheet, 
@@ -8,6 +8,12 @@ import {
 import { api } from '../lib/api'
 import { isReadOnlyUser } from '../lib/auth'
 import { parsePipeValues } from '../lib/pipeValues'
+import {
+  isProjetoShopee4PL,
+  isColunaAgency,
+  isColunaCnpj,
+  syncShopee4PLToBaseCnpjs,
+} from '../lib/shopee4plSync'
 import { GerenciarBasesModal } from '../components/GerenciarBasesModal'
 import { EditarProjetoModal } from '../components/EditarProjetoModal'
 import * as XLSX from 'xlsx'
@@ -227,6 +233,67 @@ export function ProjetoDetalhes() {
   const [filtroColunaId, setFiltroColunaId] = useState<string>('TODAS')
   const [filtroStatus, setFiltroStatus] = useState<string>('TODOS')
 
+  // Controle de sincronização Shopee 4PL -> Clientes (base_cnpjs) com debounce por base
+  const dadosRef = useRef<Record<string, string>>(dados)
+  dadosRef.current = dados
+  const syncTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
+  const pendingSyncRef = useRef<Record<string, () => void>>({})
+
+  useEffect(() => {
+    return () => {
+      // Ao sair da tela, executa imediatamente qualquer sincronização pendente
+      Object.values(syncTimersRef.current).forEach(clearTimeout)
+      syncTimersRef.current = {}
+      Object.values(pendingSyncRef.current).forEach(fn => {
+        try { fn() } catch { /* ignore */ }
+      })
+      pendingSyncRef.current = {}
+    }
+  }, [])
+
+  const dispararSync4PLParaClientes = (
+    baseId: string,
+    dadosSnapshot: Record<string, string>,
+    immediate: boolean = false,
+    removedCnpj?: string | null
+  ) => {
+    if (!isProjetoShopee4PL(projeto?.nome)) return
+    const agencyCol = colunas.find(c => isColunaAgency(c))
+    const cnpjCol = colunas.find(c => isColunaCnpj(c))
+    if (!agencyCol || !cnpjCol) return
+    const baseObj = bases.find(b => b.id === baseId)
+    if (!baseObj?.nome_base) return
+
+    const executar = () => {
+      delete pendingSyncRef.current[baseId]
+      const agVal = dadosSnapshot[`${baseId}_${agencyCol.id}`] || ''
+      const cnVal = dadosSnapshot[`${baseId}_${cnpjCol.id}`] || ''
+      void syncShopee4PLToBaseCnpjs({
+        projetoNome: projeto.nome,
+        baseId,
+        nomeBase: baseObj.nome_base,
+        agencyValor: agVal,
+        cnpjValor: cnVal,
+        removedCnpj,
+      })
+    }
+
+    if (syncTimersRef.current[baseId]) {
+      clearTimeout(syncTimersRef.current[baseId])
+      delete syncTimersRef.current[baseId]
+    }
+
+    if (immediate) {
+      executar()
+    } else {
+      pendingSyncRef.current[baseId] = executar
+      syncTimersRef.current[baseId] = setTimeout(() => {
+        delete syncTimersRef.current[baseId]
+        executar()
+      }, 700)
+    }
+  }
+
   useEffect(() => {
     if (id) fetchProjetoCompleto()
   }, [id])
@@ -319,7 +386,9 @@ export function ProjetoDetalhes() {
     }
 
     // Optimistic update
-    setDados(prev => ({ ...prev, [key]: joined }))
+    const nextDados = { ...dados, [key]: joined }
+    dadosRef.current = nextDados
+    setDados(nextDados)
 
     try {
       await api.upsertProjetoDado({
@@ -328,6 +397,9 @@ export function ProjetoDetalhes() {
         coluna_id: colunaId,
         valor: joined
       })
+      if (col && (isColunaAgency(col) || isColunaCnpj(col))) {
+        dispararSync4PLParaClientes(baseId, nextDados, false)
+      }
     } catch (err) {
       console.error(err)
       setDados(prev => ({ ...prev, [key]: raw }))
@@ -359,6 +431,9 @@ export function ProjetoDetalhes() {
     const totalItems = getBaseItemCount(baseId)
     if (totalItems <= 1) return
 
+    const cnpjCol = colunas.find(c => isColunaCnpj(c))
+    const removedCnpj = cnpjCol ? getSubValor(baseId, cnpjCol.id, subIndexToRemove) : null
+
     // Atualiza todas as colunas removendo o índice
     const updates: Promise<any>[] = []
     const newDadosState = { ...dados }
@@ -384,10 +459,12 @@ export function ProjetoDetalhes() {
       )
     })
 
+    dadosRef.current = newDadosState
     setDados(newDadosState)
 
     try {
       await Promise.all(updates)
+      dispararSync4PLParaClientes(baseId, newDadosState, true, removedCnpj)
     } catch (err) {
       console.error('Erro ao remover sub-item:', err)
       fetchProjetoCompleto()
@@ -943,6 +1020,11 @@ export function ProjetoDetalhes() {
                                   value={valor}
                                   disabled={isReadOnlyUser()}
                                   onChange={(e) => handleUpdateSubDado(base.id, col.id, 0, e.target.value)}
+                                  onBlur={() => {
+                                    if (isColunaAgency(col) || isColunaCnpj(col)) {
+                                      dispararSync4PLParaClientes(base.id, dadosRef.current, true)
+                                    }
+                                  }}
                                   placeholder={isReadOnlyUser() ? '' : '...'}
                                   className={`input-field py-1.5 px-3 text-xs font-medium w-full max-w-[140px] bg-slate-800/40 border-slate-700/60 rounded-lg text-slate-200 ${
                                     isReadOnlyUser() ? 'cursor-default opacity-80' : 'hover:bg-slate-800 focus:bg-slate-800 focus:border-brand-500'
@@ -1034,6 +1116,11 @@ export function ProjetoDetalhes() {
                                       value={valor}
                                       disabled={isReadOnlyUser()}
                                       onChange={(e) => handleUpdateSubDado(base.id, col.id, subIndex, e.target.value)}
+                                      onBlur={() => {
+                                        if (isColunaAgency(col) || isColunaCnpj(col)) {
+                                          dispararSync4PLParaClientes(base.id, dadosRef.current, true)
+                                        }
+                                      }}
                                       placeholder={isReadOnlyUser() ? '' : '...'}
                                       className={`input-field py-1.5 px-3 text-xs font-medium w-full max-w-[140px] bg-slate-800/40 border-slate-700/60 rounded-lg text-slate-200 ${
                                         isReadOnlyUser() ? 'cursor-default opacity-80' : 'hover:bg-slate-800 focus:bg-slate-800 focus:border-brand-500'
