@@ -67,12 +67,17 @@ export default function Finalizadas() {
 
       setUsuarios(apenasTecnicos);
 
+      const usuarioNomePorId = new Map(
+        (listaUsuarios || []).map((u) => [u.id, u.nome])
+      );
+
       const mapa = {};
 
       for (const t of tarefas || []) {
-        if (!mapa[t.tela]) {
-          mapa[t.tela] = {
-            tela: t.tela,
+        const nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim() || "Sem Nome";
+        if (!mapa[nomeTela]) {
+          mapa[nomeTela] = {
+            tela: nomeTela,
             tabelas: [],
             horas: 0,
             tecnicos: new Set(),
@@ -81,23 +86,24 @@ export default function Finalizadas() {
           };
         }
 
-        mapa[t.tela].tabelas.push({
+        mapa[nomeTela].tabelas.push({
           id: t.id,
           nome_tabela: t.nome_tabela,
           endpoints: t.endpoints || []
         });
 
-        if (t.tecnico_nome) {
-          mapa[t.tela].tecnicos.add(t.tecnico_nome);
+        const nomeTecResolvido = (t.tecnico_id && usuarioNomePorId.get(t.tecnico_id)) || t.tecnico_nome;
+        if (nomeTecResolvido) {
+          mapa[nomeTela].tecnicos.add(nomeTecResolvido);
         }
         if (t.tecnico_id) {
-          mapa[t.tela].tecnicos_ids.add(t.tecnico_id);
+          mapa[nomeTela].tecnicos_ids.add(t.tecnico_id);
         }
 
         if (t.endpoints && Array.isArray(t.endpoints)) {
           for (const ep of t.endpoints) {
             if (ep && ep.trim()) {
-              mapa[t.tela].endpoints.add(ep.trim());
+              mapa[nomeTela].endpoints.add(ep.trim());
             }
           }
         }
@@ -109,7 +115,7 @@ export default function Finalizadas() {
         for (const h of horasTabela) {
           const inicio = new Date(h.inicio);
           const fim = new Date(h.fim);
-          mapa[t.tela].horas += (fim - inicio) / 36e5;
+          mapa[nomeTela].horas += (fim - inicio) / 36e5;
         }
       }
 
@@ -197,14 +203,24 @@ export default function Finalizadas() {
   }, []);
 
   const telasFiltradas = useMemo(() => {
+    const qTela = buscaTela.trim().toLowerCase();
+    const qTec = buscaTecnico.trim().toLowerCase();
+    const usuarioSelecionado = buscaTecnico
+      ? usuarios.find((u) => (u.nome || "").toLowerCase() === qTec)
+      : null;
+
     return telas.filter((t) => {
-      const matchTela = t.tela.toLowerCase().includes(buscaTela.toLowerCase());
-      const matchTecnico = buscaTecnico
-        ? t.tecnico.toLowerCase().includes(buscaTecnico.toLowerCase())
-        : true;
+      const matchTela = !qTela
+        || (t.tela || "").toLowerCase().includes(qTela)
+        || (t.tabelas || []).some((tb) => (tb.nome_tabela || "").toLowerCase().includes(qTela));
+
+      const matchTecnico = !buscaTecnico
+        || (usuarioSelecionado && (t.tecnicos_ids || []).includes(usuarioSelecionado.id))
+        || (t.tecnico || "").toLowerCase().includes(qTec);
+
       return matchTela && matchTecnico;
     });
-  }, [telas, buscaTela, buscaTecnico]);
+  }, [telas, usuarios, buscaTela, buscaTecnico]);
 
   const mediaHorasFiltradas = useMemo(() => {
     const total = telasFiltradas.reduce((s, t) => s + t.horas, 0);
