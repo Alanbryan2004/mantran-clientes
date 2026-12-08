@@ -365,10 +365,12 @@ export default function QATestes() {
       setCenarios(dataCenarios || []);
       setNotifsQa(dataNotifsQa || []);
 
-      // Agrupa tarefas por Tela
+      // Agrupa tarefas por Tela (exclui telas de Arquitetura, pois são aprovadas automaticamente sem QA)
       const mapaTelas = {};
       for (const t of dataTarefas || []) {
-        const nomeTela = t.tela || t.nome_tabela;
+        if ((t.tipo_tabela || "").trim().toLowerCase() === "arquitetura") continue;
+        const nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim();
+        if (!nomeTela) continue;
         if (!mapaTelas[nomeTela]) {
           mapaTelas[nomeTela] = {
             tela: nomeTela,
@@ -1140,6 +1142,22 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
               >
                 <div style={styles.statLabel}>Em Teste / Pendentes</div>
                 <div style={{ ...styles.statValue, color: "#2563eb" }}>{resumo.pendentes}</div>
+              </div>
+              <div
+                onClick={() => setFiltroStatus("SEM_CENARIOS")}
+                title="Clique para filtrar apenas Telas sem Cenários"
+                style={{
+                  ...styles.statCard,
+                  borderLeft: "4px solid #d97706",
+                  cursor: "pointer",
+                  borderColor: filtroStatus === "SEM_CENARIOS" ? "#d97706" : "#e5e7eb",
+                  boxShadow: filtroStatus === "SEM_CENARIOS" ? "0 0 0 2px #d97706" : "0 1px 2px 0 rgba(0, 0, 0, 0.05)",
+                  background: filtroStatus === "SEM_CENARIOS" ? "#fffbeb" : "#fff",
+                  transition: "all 0.15s ease"
+                }}
+              >
+                <div style={styles.statLabel}>Sem Cenários</div>
+                <div style={{ ...styles.statValue, color: "#d97706" }}>{resumo.semCenarios}</div>
               </div>
             </div>
 
@@ -2318,7 +2336,7 @@ const styles = {
   },
   gridStats: {
     display: "grid",
-    gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+    gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))",
     gap: 12
   },
   statCard: {

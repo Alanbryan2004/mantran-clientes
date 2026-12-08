@@ -86,6 +86,16 @@ export default function Visualizar() {
     };
 
     const getQaStatus = (item) => {
+        if ((item.controle_api?.tipo_tabela || "").trim().toLowerCase() === "arquitetura") {
+            return {
+                status: "APROVADO",
+                label: "Aprovada automaticamente (Arquitetura)",
+                cor: "#16a34a",
+                bg: "#dcfce7",
+                Icon: CheckCircle2
+            };
+        }
+
         const tela = (item.controle_api?.tela || "").trim();
         const nomeTabela = (item.controle_api?.nome_tabela || "").trim();
 
