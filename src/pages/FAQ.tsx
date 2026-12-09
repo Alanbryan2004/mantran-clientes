@@ -4,10 +4,10 @@ import {
   BookOpen, Search, Plus, Pencil, Trash2, X, Save, ChevronRight, ChevronDown,
   Image as ImageIcon, GripVertical, Bold, FolderPlus, ArrowLeft,
   FileCode, Upload, CheckCircle2, AlertCircle, AlertTriangle, Loader2, Sparkles, FileText,
-  Share2, Check, Link2, Maximize2, Minimize2, Download
+  Share2, Check, Link2, Maximize2, Minimize2, Download, User
 } from 'lucide-react'
 import { api, type FaqCategoria, type FaqProcedimento, type FaqPasso, type FaqBotao } from '../lib/api'
-import { getLoggedUser, canEditFaq } from '../lib/auth'
+import { getLoggedUser, canEditFaq, isFuncionarioUser } from '../lib/auth'
 import { registrarVisualizacaoFaq } from '../lib/analytics'
 import clsx from 'clsx'
 
@@ -242,6 +242,7 @@ export function matchSlugFaq(param: string, proc: { id: string; titulo: string }
 export function FAQ() {
   const user = getLoggedUser()
   const podeEditar = canEditFaq()
+  const ehFuncionario = isFuncionarioUser()
   const { slug } = useParams<{ slug?: string }>()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -641,6 +642,19 @@ export function FAQ() {
                             {i < arr.length - 1 && <ChevronRight className="w-3 h-3 text-slate-400" />}
                           </span>
                         ))}
+                      </div>
+                    )}
+                    {ehFuncionario && procSelecionado.criado_por_nome && (
+                      <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>
+                          Autor: <strong className="text-slate-600 font-semibold">{procSelecionado.criado_por_nome}</strong>
+                        </span>
+                        {procSelecionado.created_at && (
+                          <span className="text-slate-400">
+                            • {new Date(procSelecionado.created_at).toLocaleDateString('pt-BR')}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

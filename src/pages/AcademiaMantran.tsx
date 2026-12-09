@@ -3,11 +3,11 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   GraduationCap, Search, Play, Plus, Pencil, Trash2, X, Save,
   Loader2, AlertCircle, Video, ExternalLink, Settings, CheckCircle2,
-  Link2, Share2, Check
+  Link2, Share2, Check, User
 } from 'lucide-react'
 import clsx from 'clsx'
 import { api, type AcademiaVideo, type TipoClienteAcademia } from '../lib/api'
-import { getLoggedUser, canEditFaq, isClienteUser } from '../lib/auth'
+import { getLoggedUser, canEditFaq, isClienteUser, isFuncionarioUser } from '../lib/auth'
 import { extrairYoutubeId, youtubeThumb, youtubeEmbedUrl, carregarYoutubeApi } from '../lib/youtube'
 
 type ProgressoVideo = { assistido: boolean; progresso_pct: number }
@@ -151,6 +151,7 @@ const badgeTipoCliente = (tipo: TipoClienteAcademia) =>
 // ============================================================
 export function AcademiaMantran() {
   const podeEditar = canEditFaq()
+  const ehFuncionario = isFuncionarioUser()
   const usuario = getLoggedUser()
   const usuarioChave = usuario?.id ? String(usuario.id) : ''
 
@@ -593,6 +594,14 @@ export function AcademiaMantran() {
                   {v.descricao && (
                     <p className="text-xs text-slate-500 mt-1.5 line-clamp-2">{v.descricao}</p>
                   )}
+                  {ehFuncionario && v.criado_por_nome && (
+                    <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <User className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span className="truncate">
+                        Autor: <strong className="text-slate-600 font-semibold">{v.criado_por_nome}</strong>
+                      </span>
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-between gap-1 mt-auto pt-3 border-t border-slate-100">
                     <button
@@ -820,6 +829,17 @@ function PlayerModal({ video, onClose, onProgresso, onCopiarLink, copiado }: {
               )}
             </div>
             {video.descricao && <p className="text-xs text-slate-500 mt-0.5 truncate sm:whitespace-normal line-clamp-1">{video.descricao}</p>}
+            {isFuncionarioUser() && video.criado_por_nome && (
+              <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+                <User className="w-3 h-3 text-slate-400 shrink-0" />
+                <span>
+                  Autor: <strong className="text-slate-600 font-semibold">{video.criado_por_nome}</strong>
+                </span>
+                {video.created_at && (
+                  <span>• {new Date(video.created_at).toLocaleDateString('pt-BR')}</span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
