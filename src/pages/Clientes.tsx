@@ -83,12 +83,20 @@ export function Clientes() {
 
   const filteredClientes = clientes.filter(c => {
     const q = searchQuery.trim().toLowerCase()
-    const qDigits = q.replace(/\D/g, '')
+    const soNumeroEPontuacao = !!q && /^[\d.\-\/\s]+$/.test(q)
+    const qDigits = soNumeroEPontuacao ? q.replace(/\D/g, '') : ''
     const cnpjsDaBase = cnpjsByBase[c.id] || []
-    const matchesCnpjOuAgency = !!q && cnpjsDaBase.some(item =>
-      (qDigits.length >= 3 && item.cnpj.includes(qDigits)) ||
-      (item.agency_id || '').toLowerCase().includes(q)
-    )
+    const matchesCnpjOuAgency = soNumeroEPontuacao && cnpjsDaBase.some(item => {
+      const matchCnpj = qDigits.length >= 6 && item.cnpj.includes(qDigits)
+      const agencies = (item.agency_id || '')
+        .split(/[,;|]+/)
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean)
+      const matchAgency = !!qDigits && agencies.some(ag =>
+        qDigits.length <= 2 ? ag === qDigits : ag === qDigits || ag.startsWith(qDigits)
+      )
+      return matchCnpj || matchAgency
+    })
     const matchesSearch = !q ||
       c.id.toLowerCase().includes(q) ||
       (c.empresa && c.empresa.toLowerCase().includes(q)) ||
