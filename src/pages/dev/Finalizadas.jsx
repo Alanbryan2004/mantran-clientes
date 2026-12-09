@@ -71,60 +71,41 @@ export default function Finalizadas() {
         (listaUsuarios || []).map((u) => [u.id, u.nome])
       );
 
-      const mapa = {};
-
-      for (const t of tarefas || []) {
+      // Cada registro de controle_api representa uma tela individual (nunca mescla duas telas em 1 card)
+      const lista = (tarefas || []).map((t) => {
         const nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim() || "Sem Nome";
-        if (!mapa[nomeTela]) {
-          mapa[nomeTela] = {
-            tela: nomeTela,
-            tabelas: [],
-            horas: 0,
-            tecnicos: new Set(),
-            tecnicos_ids: new Set(),
-            endpoints: new Set(),
-          };
-        }
-
-        mapa[nomeTela].tabelas.push({
-          id: t.id,
-          nome_tabela: t.nome_tabela,
-          endpoints: t.endpoints || []
-        });
-
         const nomeTecResolvido = (t.tecnico_id && usuarioNomePorId.get(t.tecnico_id)) || t.tecnico_nome;
-        if (nomeTecResolvido) {
-          mapa[nomeTela].tecnicos.add(nomeTecResolvido);
-        }
-        if (t.tecnico_id) {
-          mapa[nomeTela].tecnicos_ids.add(t.tecnico_id);
-        }
-
+        const endpointsSet = new Set();
         if (t.endpoints && Array.isArray(t.endpoints)) {
           for (const ep of t.endpoints) {
-            if (ep && ep.trim()) {
-              mapa[nomeTela].endpoints.add(ep.trim());
-            }
+            if (ep && ep.trim()) endpointsSet.add(ep.trim());
           }
         }
 
-        const horasTabela = (horas || []).filter(
-          (h) => h.controle_api_id === t.id
-        );
-
+        let horasTotal = 0;
+        const horasTabela = (horas || []).filter((h) => h.controle_api_id === t.id);
         for (const h of horasTabela) {
           const inicio = new Date(h.inicio);
           const fim = new Date(h.fim);
-          mapa[nomeTela].horas += (fim - inicio) / 36e5;
+          horasTotal += (fim - inicio) / 36e5;
         }
-      }
 
-      const lista = Object.values(mapa).map(item => ({
-        ...item,
-        tecnico: Array.from(item.tecnicos).join(", ") || "Sem Técnico",
-        tecnicos_ids: Array.from(item.tecnicos_ids),
-        endpoints: Array.from(item.endpoints),
-      }));
+        return {
+          id: t.id,
+          tela: nomeTela,
+          tabelas: [
+            {
+              id: t.id,
+              nome_tabela: t.nome_tabela,
+              endpoints: t.endpoints || [],
+            },
+          ],
+          horas: horasTotal,
+          tecnico: nomeTecResolvido || "Sem Técnico",
+          tecnicos_ids: t.tecnico_id ? [t.tecnico_id] : [],
+          endpoints: Array.from(endpointsSet),
+        };
+      });
       setTelas(lista);
     } catch (e) {
       setErro(e.message || String(e));
@@ -331,7 +312,7 @@ export default function Finalizadas() {
           {/* 🔴 FIELDSETS POR TELA */}
           <div style={styles.wrapper}>
             {telasFiltradas.map((t) => (
-              <fieldset key={t.tela} style={styles.fieldset}>
+              <fieldset key={t.id || t.tela} style={styles.fieldset}>
                 <legend style={styles.legend}>{t.tela}</legend>
 
                 <div style={styles.innerCard}>

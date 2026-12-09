@@ -395,12 +395,16 @@ export default function QATestes() {
         (dataUsuarios || []).map((u) => [u.id, u.nome])
       );
 
-      // Agrupa tarefas por Tela (exclui telas de Arquitetura, pois são aprovadas automaticamente sem QA)
+      // Cada tela finalizada (fora Arquitetura) é listada individualmente — nunca aglutina duas telas distintas como uma só
       const mapaTelas = {};
       for (const t of dataTarefas || []) {
         if ((t.tipo_tabela || "").trim().toLowerCase() === "arquitetura") continue;
-        const nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim();
+        let nomeTela = (t.tela || "").trim() || (t.nome_tabela || "").trim();
         if (!nomeTela) continue;
+        // Se outro registro distinto já usou o mesmo nome de tela, separa usando nome_tabela (evita contar 2 telas como 1)
+        if (mapaTelas[nomeTela] && (t.nome_tabela || "").trim() && (t.nome_tabela || "").trim() !== nomeTela) {
+          nomeTela = (t.nome_tabela || "").trim();
+        }
         const nomeTecResolvido = (t.tecnico_id && usuarioNomePorId.get(t.tecnico_id)) || t.tecnico_nome;
         if (!mapaTelas[nomeTela]) {
           mapaTelas[nomeTela] = {
