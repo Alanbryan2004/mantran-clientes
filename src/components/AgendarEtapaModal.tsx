@@ -9,6 +9,16 @@ import { api } from '../lib/api'
 import { getLoggedUser, isClienteUser } from '../lib/auth'
 import { getMotivoNaoUtil } from '../lib/feriados'
 
+export interface EtapaCronogramaItem {
+  id: string
+  nome: string
+  ordem: number
+  inicioISO: string | null
+  fimISO: string | null
+  isAutomatica?: boolean
+  isFeedback?: boolean
+}
+
 interface Props {
   isOpen: boolean
   onClose: () => void
@@ -17,6 +27,7 @@ interface Props {
   etapa: { id: string; nome_etapa: string } | null
   nomeEtapaNormalizado: string
   agendamentoAtual?: any | null
+  etapasCronograma?: EtapaCronogramaItem[]
 }
 
 const EXPEDIENTE_INICIO_MIN = 8 * 60   // 08:00
@@ -150,16 +161,34 @@ function proximoDiaUtilLivre(base: Date, bloqueios: BloqueioAgendamento[] = []):
   return d
 }
 
-// Calendário customizado de dias úteis (bloqueia visualmente sábados, domingos, feriados, dias sem expediente da empresa e ausências/recesso do analista)
+function deslocarYmd(ymd: string, deltaDias: number): string {
+  const dt = parseYmdLocal(ymd)
+  if (!dt) return ymd
+  dt.setDate(dt.getDate() + deltaDias)
+  return extrairDataLocalYMD(dt)
+}
+
+function formatDataHoraBr(ms: number): string {
+  const d = new Date(ms)
+  return `${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+// Calendário customizado de dias úteis (bloqueia visualmente sábados, domingos, feriados, dias sem expediente da empresa, ausências do analista e dias fora da sequência do cronograma)
 function DiaUtilDatePicker({
   value,
   minYmd,
+  maxYmd,
+  minYmdMotivo,
+  maxYmdMotivo,
   bloqueios = [],
   onChange,
   hasError
 }: {
   value: string
   minYmd?: string
+  maxYmd?: string
+  minYmdMotivo?: string
+  maxYmdMotivo?: string
   bloqueios?: BloqueioAgendamento[]
   onChange: (ymd: string) => void
   hasError?: boolean
@@ -310,8 +339,9 @@ function DiaUtilDatePicker({
               }
               const naoUtil = verificarDiaNaoUtilYmd(c.ymd)
               const bloqueioAgenda = encontrarBloqueioAgenda(c.ymd, bloqueios)
-              const passado = !!(minYmd && c.ymd < minYmd)
-              const disabled = naoUtil.bloqueado || !!bloqueioAgenda || passado
+              const antesDoMin = !!(minYmd && c.ymd < minYmd)
+              const depoisDoMax = !!(maxYmd && c.ymd > maxYmd)
+              const disabled = naoUtil.bloqueado || !!bloqueioAgenda || antesDoMin || depoisDoMax
               const selected = value === c.ymd
               const isToday = c.ymd === hojeYmd
 
@@ -319,9 +349,11 @@ function DiaUtilDatePicker({
                 ? `⛔ ${bloqueioAgenda.motivo}`
                 : naoUtil.bloqueado
                   ? naoUtil.motivoTexto
-                  : passado
-                    ? 'Data anterior não permitida'
-                    : formatBrYmd(c.ymd)
+                  : antesDoMin
+                    ? (minYmdMotivo || 'Data anterior não permitida')
+                    : depoisDoMax
+                      ? (maxYmdMotivo || 'Data posterior não permitida pela ordem do cronograma')
+                      : formatBrYmd(c.ymd)
 
               return (
                 <button
@@ -390,7 +422,8 @@ export function AgendarEtapaModal({
   implantacao,
   etapa,
   nomeEtapaNormalizado,
-  agendamentoAtual
+  agendamentoAtual,
+  etapasCronograma = []
 }: Props) {
   const usuarioLogado = getLoggedUser()
   const ehCliente = isClienteUser() || usuarioLogado?.perfil?.trim().toLowerCase() === 'cliente'
@@ -411,7 +444,130 @@ export function AgendarEtapaModal({
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
 
-  // Inicializa campos ao abrir o modal (sempre garantindo dia útil e horário dentro do expediente 08:00–18:00)
+  // Calcula os limites sequenciais do cronograma com base nas etapas anteriores e posteriores já agendadas
+  const restricaoSequencia = useMemo(() => {
+    if (!etapa || !etapasCronograma.length) {
+      return {
+        anterior: null as null | { nome: string; limiteMs: number; ymd: string; hm: string },
+        posterior: null as null | { nome: string; inicioMs: number; ymd: string; hm: string },
+        janelaInvertida: false,
+        minYmd: undefined as string | undefined,
+        maxYmd: undefined as string | undefined,
+      }
+    }
+
+    const idxAtual = etapasCronograma.findIndex(e => e.id === etapa.id)
+    if (idxAtual < 0) {
+      return { anterior: null, posterior: null, janelaInvertida: false, minYmd: undefined, maxYmd: undefined }
+    }
+
+    let anterior: { nome: string; limiteMs: number; ymd: string; hm: string } | null = null
+    let posterior: { nome: string; inicioMs: number; ymd: string; hm: string } | null = null
+
+    for (const item of etapasCronograma) {
+      if (item.id === etapa.id || item.isFeedback || !item.inicioISO) continue
+      const iniMs = new Date(item.inicioISO).getTime()
+      if (isNaN(iniMs)) continue
+      const fimMs = item.fimISO ? new Date(item.fimISO).getTime() : NaN
+      const limiteAntMs = !item.isAutomatica && !isNaN(fimMs) && fimMs > iniMs ? fimMs : iniMs
+
+      if (item.ordem < idxAtual) {
+        if (!anterior || limiteAntMs > anterior.limiteMs) {
+          const dt = new Date(limiteAntMs)
+          anterior = {
+            nome: item.nome,
+            limiteMs: limiteAntMs,
+            ymd: extrairDataLocalYMD(dt),
+            hm: extrairHoraLocalHM(dt),
+          }
+        }
+      } else if (item.ordem > idxAtual && !item.isAutomatica) {
+        if (!posterior || iniMs < posterior.inicioMs) {
+          const dt = new Date(iniMs)
+          posterior = {
+            nome: item.nome,
+            inicioMs: iniMs,
+            ymd: extrairDataLocalYMD(dt),
+            hm: extrairHoraLocalHM(dt),
+          }
+        }
+      }
+    }
+
+    const janelaInvertida = Boolean(anterior && posterior && anterior.limiteMs >= posterior.inicioMs)
+
+    let minYmd: string | undefined
+    if (anterior && !janelaInvertida) {
+      const limMin = hmParaMinutos(anterior.hm)
+      minYmd = limMin >= EXPEDIENTE_FIM_MIN ? deslocarYmd(anterior.ymd, 1) : anterior.ymd
+    }
+
+    let maxYmd: string | undefined
+    if (posterior && !janelaInvertida) {
+      const iniMin = hmParaMinutos(posterior.hm)
+      // Precisa caber ao menos 30min antes da etapa posterior dentro do expediente
+      maxYmd = iniMin <= EXPEDIENTE_INICIO_MIN ? deslocarYmd(posterior.ymd, -1) : posterior.ymd
+    }
+
+    return { anterior, posterior, janelaInvertida, minYmd, maxYmd }
+  }, [etapa, etapasCronograma])
+
+  const minYmdCalendario = useMemo(() => {
+    const hojeYmd = ehCliente ? extrairDataLocalYMD(new Date()) : undefined
+    const seqMin = restricaoSequencia.minYmd
+    if (hojeYmd && seqMin) return hojeYmd > seqMin ? hojeYmd : seqMin
+    return seqMin || hojeYmd
+  }, [ehCliente, restricaoSequencia.minYmd])
+
+  const maxYmdCalendario = restricaoSequencia.maxYmd
+
+  // Verifica se um par (dataYMD, iniHM, fimHM) respeita a ordem sequencial do cronograma
+  const verificarConflitoSequencia = (
+    ymd: string,
+    iniHM: string,
+    fimHM: string
+  ): { bloqueado: boolean; motivo: string } => {
+    if (!ymd || !iniHM || !fimHM) return { bloqueado: false, motivo: '' }
+    const { anterior, posterior, janelaInvertida } = restricaoSequencia
+
+    if (janelaInvertida && anterior && posterior) {
+      if (ehCliente) {
+        return {
+          bloqueado: true,
+          motivo: `As etapas vizinhas estão com datas invertidas ("${anterior.nome}" em ${formatDataHoraBr(anterior.limiteMs)} e "${posterior.nome}" em ${formatDataHoraBr(posterior.inicioMs)}). Replaneje primeiro uma delas para manter a ordem do cronograma.`
+        }
+      }
+      return { bloqueado: false, motivo: '' }
+    }
+
+    const [ano, mes, dia] = ymd.split('-').map(Number)
+    const [hI, mI] = iniHM.split(':').map(Number)
+    const [hF, mF] = fimHM.split(':').map(Number)
+    if (!ano || isNaN(hI) || isNaN(mI) || isNaN(hF) || isNaN(mF)) {
+      return { bloqueado: false, motivo: '' }
+    }
+
+    const dtIniMs = new Date(ano, mes - 1, dia, hI, mI, 0, 0).getTime()
+    const dtFimMs = new Date(ano, mes - 1, dia, hF, mF, 0, 0).getTime()
+
+    if (anterior && dtIniMs < anterior.limiteMs) {
+      return {
+        bloqueado: true,
+        motivo: `Esta etapa vem depois de "${anterior.nome}" (${formatDataHoraBr(anterior.limiteMs)}) e deve ser agendada após esse horário ou em uma data posterior.`
+      }
+    }
+
+    if (posterior && (dtIniMs >= posterior.inicioMs || dtFimMs > posterior.inicioMs)) {
+      return {
+        bloqueado: true,
+        motivo: `Esta etapa vem antes de "${posterior.nome}" (${formatDataHoraBr(posterior.inicioMs)}) e deve ser agendada em data anterior ou no mesmo dia com horário anterior.`
+      }
+    }
+
+    return { bloqueado: false, motivo: '' }
+  }
+
+  // Inicializa campos ao abrir o modal (sempre garantindo dia útil, expediente 08:00–18:00 e ordem sequencial)
   useEffect(() => {
     if (!isOpen || !etapa) return
     setErro('')
@@ -426,16 +582,45 @@ export function AgendarEtapaModal({
     } else {
       const amanha = new Date()
       amanha.setDate(amanha.getDate() + 1)
-      const diaUtil = proximoDiaUtil(amanha)
-      setDataYMD(extrairDataLocalYMD(diaUtil))
-      setHoraInicio('09:00')
-      setHoraFim('10:00')
+      let diaSugerido = proximoDiaUtil(amanha)
+      let ymdSugerido = extrairDataLocalYMD(diaSugerido)
+      let iniSug = '09:00'
+      let fimSug = '10:00'
+
+      if (restricaoSequencia.minYmd && ymdSugerido < restricaoSequencia.minYmd) {
+        const dtMin = parseYmdLocal(restricaoSequencia.minYmd)
+        if (dtMin) {
+          diaSugerido = proximoDiaUtil(dtMin)
+          ymdSugerido = extrairDataLocalYMD(diaSugerido)
+        }
+      }
+      if (restricaoSequencia.maxYmd && ymdSugerido > restricaoSequencia.maxYmd) {
+        const dtMax = parseYmdLocal(restricaoSequencia.maxYmd)
+        if (dtMax) {
+          // Retrocede até achar dia útil <= maxYmd
+          const d = new Date(dtMax.getTime())
+          while (getMotivoNaoUtil(d).motivo !== null) d.setDate(d.getDate() - 1)
+          ymdSugerido = extrairDataLocalYMD(d)
+        }
+      }
+
+      // Escolhe o primeiro slot padrão que respeita a sequência na data sugerida
+      const slotValido = SLOTS_PADRAO.find(s => !verificarConflitoSequencia(ymdSugerido, s.ini, s.fim).bloqueado)
+      if (slotValido) {
+        iniSug = slotValido.ini
+        fimSug = slotValido.fim
+      }
+
+      setDataYMD(ymdSugerido)
+      setHoraInicio(iniSug)
+      setHoraFim(fimSug)
     }
 
     api.resolverAnalistaImplantacao(implantacao)
       .then(a => setAnalista(a))
       .catch(() => {})
-  }, [isOpen, etapa, agendamentoAtual, implantacao])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, etapa, agendamentoAtual, implantacao, restricaoSequencia.minYmd, restricaoSequencia.maxYmd])
 
   // Carrega bloqueios da Empresa (Sem Expediente) + Ausências/Recesso/Férias do Analista Responsável
   useEffect(() => {
@@ -528,6 +713,9 @@ export function AgendarEtapaModal({
   const handleDataChange = (novaData: string) => {
     setDataYMD(novaData)
     setErro('')
+    let iniAtual = horaInicio
+    let fimAtual = horaFim
+
     // Se for cliente e escolheu a data de hoje, garante que o horário sugerido seja >= agora + 2h dentro de 08:00–18:00
     if (ehCliente && novaData === extrairDataLocalYMD(new Date())) {
       const [ano, mes, dia] = novaData.split('-').map(Number)
@@ -540,8 +728,19 @@ export function AgendarEtapaModal({
           amanha.setDate(amanha.getDate() + 1)
           setDataYMD(extrairDataLocalYMD(proximoDiaUtilLivre(amanha, bloqueiosAgenda)))
         }
-        setHoraInicio(calc.horaIni)
-        setHoraFim(calc.horaFim)
+        iniAtual = calc.horaIni
+        fimAtual = calc.horaFim
+        setHoraInicio(iniAtual)
+        setHoraFim(fimAtual)
+      }
+    }
+
+    // Se o horário atual violar a ordem sequencial na nova data, ajusta automaticamente para o 1º slot válido do dia
+    if (verificarConflitoSequencia(novaData, iniAtual, fimAtual).bloqueado) {
+      const slotValido = SLOTS_PADRAO.find(s => !verificarConflitoSequencia(novaData, s.ini, s.fim).bloqueado)
+      if (slotValido) {
+        setHoraInicio(slotValido.ini)
+        setHoraFim(slotValido.fim)
       }
     }
   }
@@ -570,6 +769,11 @@ export function AgendarEtapaModal({
     return verificarSlotOcupado(horaInicio, horaFim)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataYMD, horaInicio, horaFim, ocupadosNoDia])
+
+  const conflitoSequenciaAtual = useMemo(() => {
+    return verificarConflitoSequencia(dataYMD, horaInicio, horaFim)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataYMD, horaInicio, horaFim, restricaoSequencia, ehCliente])
 
   const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -636,6 +840,12 @@ export function AgendarEtapaModal({
       return
     }
 
+    const checkSeq = verificarConflitoSequencia(dataYMD, horaInicio, horaFim)
+    if (checkSeq.bloqueado) {
+      setErro(checkSeq.motivo)
+      return
+    }
+
     if (isReplanejamento && !motivo.trim()) {
       setErro('Informe brevemente o motivo do replanejamento para registro no histórico da implantação.')
       return
@@ -662,7 +872,13 @@ export function AgendarEtapaModal({
 
   if (!isOpen || !etapa) return null
 
-  const bloqueioEnvio = salvando || horarioSelecionadoConflita || horarioMenosDeDuasHoras || validacaoDia.bloqueado || horarioForaExpediente
+  const bloqueioEnvio =
+    salvando ||
+    horarioSelecionadoConflita ||
+    horarioMenosDeDuasHoras ||
+    validacaoDia.bloqueado ||
+    horarioForaExpediente ||
+    conflitoSequenciaAtual.bloqueado
 
   return (
     <div
@@ -790,6 +1006,40 @@ export function AgendarEtapaModal({
             </div>
           </div>
 
+          {/* Orientação da ordem sequencial do cronograma */}
+          {(restricaoSequencia.anterior || restricaoSequencia.posterior) && (
+            <div className={clsx(
+              'p-3 rounded-xl border text-xs flex items-start gap-2.5',
+              restricaoSequencia.janelaInvertida
+                ? 'bg-amber-500/10 border-amber-500/35 text-amber-200'
+                : 'bg-indigo-500/10 border-indigo-500/30 text-indigo-200'
+            )}>
+              <Info className={clsx('w-4 h-4 shrink-0 mt-0.5', restricaoSequencia.janelaInvertida ? 'text-amber-400' : 'text-indigo-400')} />
+              <div className="space-y-0.5">
+                <span className="font-bold text-white block">
+                  Ordem sequencial do cronograma
+                </span>
+                {restricaoSequencia.janelaInvertida && restricaoSequencia.anterior && restricaoSequencia.posterior ? (
+                  <span>
+                    As etapas vizinhas estão fora de ordem (<strong>{restricaoSequencia.anterior.nome}</strong> em {formatDataHoraBr(restricaoSequencia.anterior.limiteMs)} e <strong>{restricaoSequencia.posterior.nome}</strong> em {formatDataHoraBr(restricaoSequencia.posterior.inicioMs)}). Replaneje primeiro uma delas para normalizar a sequência.
+                  </span>
+                ) : (
+                  <span>
+                    Esta etapa deve respeitar a sequência do cronograma:
+                    {restricaoSequencia.anterior && (
+                      <> a partir de <strong className="text-white">{formatDataHoraBr(restricaoSequencia.anterior.limiteMs)}</strong> (após <strong>{restricaoSequencia.anterior.nome}</strong>)</>
+                    )}
+                    {restricaoSequencia.anterior && restricaoSequencia.posterior && ' e '}
+                    {restricaoSequencia.posterior && (
+                      <> até <strong className="text-white">{formatDataHoraBr(restricaoSequencia.posterior.inicioMs)}</strong> (antes de <strong>{restricaoSequencia.posterior.nome}</strong>)</>
+                    )}
+                    .
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {erro && (
             <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
@@ -805,10 +1055,21 @@ export function AgendarEtapaModal({
               </label>
               <DiaUtilDatePicker
                 value={dataYMD}
-                minYmd={ehCliente ? extrairDataLocalYMD(new Date()) : undefined}
+                minYmd={minYmdCalendario}
+                maxYmd={maxYmdCalendario}
+                minYmdMotivo={
+                  restricaoSequencia.anterior && minYmdCalendario === restricaoSequencia.minYmd
+                    ? `Deve ser após "${restricaoSequencia.anterior.nome}" (${formatDataHoraBr(restricaoSequencia.anterior.limiteMs)})`
+                    : 'Data anterior não permitida'
+                }
+                maxYmdMotivo={
+                  restricaoSequencia.posterior
+                    ? `Deve ser até ${formatDataHoraBr(restricaoSequencia.posterior.inicioMs)} (antes de "${restricaoSequencia.posterior.nome}")`
+                    : undefined
+                }
                 bloqueios={bloqueiosAgenda}
                 onChange={handleDataChange}
-                hasError={validacaoDia.bloqueado}
+                hasError={validacaoDia.bloqueado || conflitoSequenciaAtual.bloqueado}
               />
             </div>
 
@@ -890,8 +1151,9 @@ export function AgendarEtapaModal({
               {SLOTS_PADRAO.map(slot => {
                 const ocupado = verificarSlotOcupado(slot.ini, slot.fim)
                 const menosDe2h = verificarSlotMenosDe2h(slot.ini)
-                const desabilitado = validacaoDia.bloqueado || ocupado || menosDe2h
-                const selecionado = !validacaoDia.bloqueado && horaInicio === slot.ini && horaFim === slot.fim
+                const seqCheck = verificarConflitoSequencia(dataYMD, slot.ini, slot.fim)
+                const desabilitado = validacaoDia.bloqueado || ocupado || menosDe2h || seqCheck.bloqueado
+                const selecionado = !validacaoDia.bloqueado && !seqCheck.bloqueado && horaInicio === slot.ini && horaFim === slot.fim
                 return (
                   <button
                     key={slot.ini}
@@ -900,10 +1162,13 @@ export function AgendarEtapaModal({
                     onClick={() => {
                       setHoraInicio(slot.ini)
                       setHoraFim(slot.fim)
+                      setErro('')
                     }}
                     title={
                       validacaoDia.bloqueado
                         ? validacaoDia.motivoTexto
+                        : seqCheck.bloqueado
+                        ? seqCheck.motivo
                         : ocupado
                         ? `Horário ocupado na agenda de ${analista.nome}`
                         : menosDe2h
@@ -916,6 +1181,8 @@ export function AgendarEtapaModal({
                         ? "bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed opacity-50"
                         : ocupado
                         ? "bg-red-950/30 border-red-500/30 text-red-400/60 cursor-not-allowed line-through"
+                        : seqCheck.bloqueado
+                        ? "bg-slate-900/40 border-slate-800 text-slate-500 cursor-not-allowed opacity-55"
                         : menosDe2h
                         ? "bg-slate-900/40 border-slate-800 text-slate-500 cursor-not-allowed opacity-60"
                         : selecionado
@@ -927,6 +1194,10 @@ export function AgendarEtapaModal({
                     {ocupado ? (
                       <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold uppercase text-red-400 no-underline">
                         <Lock className="w-2.5 h-2.5" /> Ocupado
+                      </span>
+                    ) : seqCheck.bloqueado ? (
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold uppercase text-indigo-300/80 no-underline" title={seqCheck.motivo}>
+                        <Lock className="w-2.5 h-2.5" /> Ordem
                       </span>
                     ) : menosDe2h ? (
                       <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold text-amber-400/90 no-underline" title="Mínimo 2 horas de antecedência">
@@ -971,6 +1242,13 @@ export function AgendarEtapaModal({
                 <span>
                   Este horário conflita com um compromisso existente no calendário de {analista.nome}. Escolha outro horário.
                 </span>
+              </div>
+            )}
+
+            {conflitoSequenciaAtual.bloqueado && !validacaoDia.bloqueado && !horarioForaExpediente && (
+              <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-200 text-xs font-semibold flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{conflitoSequenciaAtual.motivo}</span>
               </div>
             )}
 

@@ -1540,6 +1540,25 @@ export function ImplantacaoDetalhes() {
         etapa={etapaParaAgendar}
         nomeEtapaNormalizado={etapaParaAgendar ? normalizeEtapaNome(etapaParaAgendar.nome_etapa) : ''}
         agendamentoAtual={etapaParaAgendar ? agendamentosEtapas[etapaParaAgendar.id] : null}
+        etapasCronograma={etapas.map((e, idx) => {
+          const nome = normalizeEtapaNome(e.nome_etapa)
+          const lower = nome.trim().toLowerCase()
+          const ag = agendamentosEtapas[e.id] || null
+          const isFeedback = lower === 'feedback'
+          const isAutomatica = !ag?.inicio && (lower === 'configurar base' || lower === 'testes')
+          let inicioISO: string | null = ag?.inicio || null
+          const fimISO: string | null = ag?.fim || null
+          if (!inicioISO) {
+            if (lower === 'checkpoint' && dataCheckpointEfetivaISO) {
+              inicioISO = dataCheckpointEfetivaISO
+            } else if (lower === 'configurar base' && dataConfigurarBaseAutomaticaISO) {
+              inicioISO = dataConfigurarBaseAutomaticaISO
+            } else if (lower === 'testes' && dataTestesAutomaticaISO) {
+              inicioISO = dataTestesAutomaticaISO
+            }
+          }
+          return { id: e.id, nome, ordem: idx, inicioISO, fimISO, isAutomatica, isFeedback }
+        })}
       />
 
       {/* Modal de Visualização do Cronograma e Cópia para WhatsApp */}
