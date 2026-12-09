@@ -1225,8 +1225,14 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                 <div style={{ ...styles.statValue, color: "#2563eb" }}>{resumo.pendentes}</div>
               </div>
               <div
-                onClick={() => setFiltroStatus("SEM_CENARIOS")}
-                title="Clique para filtrar apenas Telas sem Cenários"
+                onClick={() => {
+                  setBuscaTela("");
+                  setBuscaTecnico("");
+                  setApenasMinhasHomologacoes(false);
+                  setApenasMinhasTelasTecnico(false);
+                  setFiltroStatus("SEM_CENARIOS");
+                }}
+                title="Clique para limpar os filtros e ver todas as telas Sem Cenários"
                 style={{
                   ...styles.statCard,
                   borderLeft: "4px solid #d97706",
@@ -1274,7 +1280,16 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                 <ShieldCheck size={16} color="#6b7280" />
                 <select
                   value={filtroStatus}
-                  onChange={(e) => setFiltroStatus(e.target.value)}
+                  onChange={(e) => {
+                    const novoStatus = e.target.value;
+                    if (novoStatus === "SEM_CENARIOS") {
+                      setBuscaTela("");
+                      setBuscaTecnico("");
+                      setApenasMinhasHomologacoes(false);
+                      setApenasMinhasTelasTecnico(false);
+                    }
+                    setFiltroStatus(novoStatus);
+                  }}
                   style={styles.selectFilter}
                 >
                   <option value="TODOS">Todos os Status</option>
