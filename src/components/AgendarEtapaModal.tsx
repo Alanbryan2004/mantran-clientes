@@ -440,6 +440,7 @@ export function AgendarEtapaModal({
   })
   const [ocupadosNoDia, setOcupadosNoDia] = useState<Array<{ id: string; inicio: string; fim: string; dia_inteiro: boolean; titulo: string }>>([])
   const [bloqueiosAgenda, setBloqueiosAgenda] = useState<BloqueioAgendamento[]>([])
+  const [almocoAnalista, setAlmocoAnalista] = useState<{ inicioHM: string; fimHM: string; inicioMin: number; fimMin: number } | null>(null)
   const [carregandoAgenda, setCarregandoAgenda] = useState(false)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
@@ -648,6 +649,46 @@ export function AgendarEtapaModal({
     return () => { ativo = false }
   }, [isOpen, analista.id, analista.nome, isReplanejamento])
 
+  // Carrega horário de almoço do Analista Responsável a partir da jornada cadastrada no RH (rh_jornada)
+  useEffect(() => {
+    if (!isOpen) return
+    let ativo = true
+
+    const extrairAlmoco = (j: { almoco_inicio?: string | null; almoco_fim?: string | null } | null) => {
+      const iniHM = (j?.almoco_inicio || '').slice(0, 5)
+      const fimHM = (j?.almoco_fim || '').slice(0, 5)
+      const iniMin = hmParaMinutos(iniHM)
+      const fimMin = hmParaMinutos(fimHM)
+      if (iniMin >= 0 && fimMin > iniMin) {
+        return { inicioHM: iniHM, fimHM: fimHM, inicioMin: iniMin, fimMin: fimMin }
+      }
+      return null
+    }
+
+    const carregarJornada = async () => {
+      try {
+        let jornada = analista.id ? await api.getJornadaPorUsuario(analista.id) : null
+        if (!jornada && analista.nome) {
+          const todas = await api.getJornadas()
+          const alvo = analista.nome.trim().toLowerCase()
+          jornada =
+            todas.find(j => (j.usuario_nome || '').trim().toLowerCase() === alvo) ||
+            todas.find(j => {
+              const n = (j.usuario_nome || '').trim().toLowerCase()
+              return !!n && (alvo.startsWith(n) || n.startsWith(alvo))
+            }) ||
+            null
+        }
+        if (ativo) setAlmocoAnalista(extrairAlmoco(jornada))
+      } catch {
+        if (ativo) setAlmocoAnalista(null)
+      }
+    }
+
+    carregarJornada()
+    return () => { ativo = false }
+  }, [isOpen, analista.id, analista.nome])
+
   // Consulta os horários ocupados do analista sempre que a data ou o analista mudar
   useEffect(() => {
     if (!isOpen || !dataYMD || !analista.id) {
@@ -735,15 +776,68 @@ export function AgendarEtapaModal({
       }
     }
 
-    // Se o horário atual violar a ordem sequencial na nova data, ajusta automaticamente para o 1º slot válido do dia
-    if (verificarConflitoSequencia(novaData, iniAtual, fimAtual).bloqueado) {
-      const slotValido = SLOTS_PADRAO.find(s => !verificarConflitoSequencia(novaData, s.ini, s.fim).bloqueado)
+    // Se o horário atual violar a ordem sequencial ou o almoço do analista na nova data, ajusta para o 1º slot válido do dia
+    if (
+      verificarConflitoSequencia(novaData, iniAtual, fimAtual).bloqueado ||
+      (ehCliente && verificarConflitoAlmoco(iniAtual, fimAtual))
+    ) {
+      const slotValido = slotsExibidos.find(
+        s =>
+          !verificarConflitoSequencia(novaData, s.ini, s.fim).bloqueado &&
+          !(ehCliente && verificarConflitoAlmoco(s.ini, s.fim))
+      )
       if (slotValido) {
         setHoraInicio(slotValido.ini)
         setHoraFim(slotValido.fim)
       }
     }
   }
+
+  // Verifica se um intervalo [iniHM, fimHM) coincide com o horário de almoço do Analista Responsável
+  const verificarConflitoAlmoco = (iniHM: string, fimHM: string): boolean => {
+    if (!almocoAnalista || !iniHM || !fimHM) return false
+    const minI = hmParaMinutos(iniHM)
+    const minF = hmParaMinutos(fimHM)
+    if (minI < 0 || minF <= minI) return false
+    return minI < almocoAnalista.fimMin && almocoAnalista.inicioMin < minF
+  }
+
+  // Slots exibidos na grade: inclui 12:00–13:00 quando o almoço do analista começa às 13:00 ou depois
+  const slotsExibidos = useMemo(() => {
+    if (almocoAnalista && almocoAnalista.inicioMin >= 13 * 60) {
+      return [
+        ...SLOTS_PADRAO.slice(0, 4),
+        { ini: '12:00', fim: '13:00' },
+        ...SLOTS_PADRAO.slice(4),
+      ]
+    }
+    return SLOTS_PADRAO
+  }, [almocoAnalista])
+
+  const horarioSelecionadoConflitaAlmoco = useMemo(() => {
+    return verificarConflitoAlmoco(horaInicio, horaFim)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [horaInicio, horaFim, almocoAnalista])
+
+  const bloqueioAlmocoCliente = ehCliente && horarioSelecionadoConflitaAlmoco
+
+  // Se for cliente em um novo agendamento e o horário sugerido caiu no almoço do analista, ajusta para um slot livre
+  useEffect(() => {
+    if (!isOpen || isReplanejamento || !ehCliente || !almocoAnalista) return
+    if (verificarConflitoAlmoco(horaInicio, horaFim)) {
+      const slotLivre = slotsExibidos.find(
+        s =>
+          !verificarConflitoAlmoco(s.ini, s.fim) &&
+          !verificarConflitoSequencia(dataYMD, s.ini, s.fim).bloqueado &&
+          !verificarSlotMenosDe2h(s.ini)
+      )
+      if (slotLivre) {
+        setHoraInicio(slotLivre.ini)
+        setHoraFim(slotLivre.fim)
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, isReplanejamento, ehCliente, almocoAnalista])
 
   // Verifica se um intervalo [iniHM, fimHM) na dataYMD conflita com algum evento ocupado do analista
   const verificarSlotOcupado = (iniHM: string, fimHM: string): boolean => {
@@ -835,6 +929,14 @@ export function AgendarEtapaModal({
       }
     }
 
+    // Bloqueia horário de almoço do Analista Responsável para o Cliente
+    if (ehCliente && almocoAnalista && verificarConflitoAlmoco(horaInicio, horaFim)) {
+      setErro(
+        `Horário indisponível: o intervalo das ${horaInicio} às ${horaFim} coincide com o horário de almoço do analista ${analista.nome} (${almocoAnalista.inicioHM} às ${almocoAnalista.fimHM}). Por favor, escolha outro horário.`
+      )
+      return
+    }
+
     if (horarioSelecionadoConflita) {
       setErro(`O horário das ${horaInicio} às ${horaFim} já está preenchido no calendário do analista ${analista.nome}. Escolha um horário livre.`)
       return
@@ -878,7 +980,8 @@ export function AgendarEtapaModal({
     horarioMenosDeDuasHoras ||
     validacaoDia.bloqueado ||
     horarioForaExpediente ||
-    conflitoSequenciaAtual.bloqueado
+    conflitoSequenciaAtual.bloqueado ||
+    bloqueioAlmocoCliente
 
   return (
     <div
@@ -927,6 +1030,11 @@ export function AgendarEtapaModal({
               <div className="text-xs">
                 <span className="text-slate-400">Agenda sincronizada com o Analista Responsável: </span>
                 <strong className="text-white font-bold">{analista.nome}</strong>
+                {almocoAnalista && (
+                  <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/25 text-amber-300 text-[10px] font-mono font-semibold">
+                    Almoço: {almocoAnalista.inicioHM}–{almocoAnalista.fimHM}
+                  </span>
+                )}
               </div>
             </div>
             {carregandoAgenda && (
@@ -1090,7 +1198,7 @@ export function AgendarEtapaModal({
                 required
                 className={clsx(
                   "w-full px-3 py-2 rounded-lg bg-slate-900 border text-slate-100 text-xs font-mono focus:outline-none",
-                  horarioForaExpediente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
+                  horarioForaExpediente || bloqueioAlmocoCliente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
                 )}
               />
             </div>
@@ -1108,7 +1216,7 @@ export function AgendarEtapaModal({
                 required
                 className={clsx(
                   "w-full px-3 py-2 rounded-lg bg-slate-900 border text-slate-100 text-xs font-mono focus:outline-none",
-                  horarioForaExpediente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
+                  horarioForaExpediente || bloqueioAlmocoCliente ? "border-red-500 focus:border-red-400" : "border-slate-700 focus:border-brand-500"
                 )}
               />
             </div>
@@ -1148,12 +1256,14 @@ export function AgendarEtapaModal({
             </div>
 
             <div className="grid grid-cols-3 gap-2">
-              {SLOTS_PADRAO.map(slot => {
+              {slotsExibidos.map(slot => {
                 const ocupado = verificarSlotOcupado(slot.ini, slot.fim)
                 const menosDe2h = verificarSlotMenosDe2h(slot.ini)
                 const seqCheck = verificarConflitoSequencia(dataYMD, slot.ini, slot.fim)
-                const desabilitado = validacaoDia.bloqueado || ocupado || menosDe2h || seqCheck.bloqueado
-                const selecionado = !validacaoDia.bloqueado && !seqCheck.bloqueado && horaInicio === slot.ini && horaFim === slot.fim
+                const almoco = verificarConflitoAlmoco(slot.ini, slot.fim)
+                const almocoBloqueado = ehCliente && almoco
+                const desabilitado = validacaoDia.bloqueado || ocupado || menosDe2h || seqCheck.bloqueado || almocoBloqueado
+                const selecionado = !validacaoDia.bloqueado && !seqCheck.bloqueado && !almocoBloqueado && horaInicio === slot.ini && horaFim === slot.fim
                 return (
                   <button
                     key={slot.ini}
@@ -1167,12 +1277,16 @@ export function AgendarEtapaModal({
                     title={
                       validacaoDia.bloqueado
                         ? validacaoDia.motivoTexto
+                        : almocoBloqueado && almocoAnalista
+                        ? `Horário de almoço do analista ${analista.nome} (${almocoAnalista.inicioHM} às ${almocoAnalista.fimHM})`
                         : seqCheck.bloqueado
                         ? seqCheck.motivo
                         : ocupado
                         ? `Horário ocupado na agenda de ${analista.nome}`
                         : menosDe2h
                         ? 'Disponível apenas com no mínimo 2 horas de antecedência em relação ao horário atual'
+                        : almoco && almocoAnalista
+                        ? `Atenção: coincide com o horário de almoço do analista ${analista.nome} (${almocoAnalista.inicioHM}–${almocoAnalista.fimHM})`
                         : `Selecionar das ${slot.ini} às ${slot.fim}`
                     }
                     className={clsx(
@@ -1181,6 +1295,8 @@ export function AgendarEtapaModal({
                         ? "bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed opacity-50"
                         : ocupado
                         ? "bg-red-950/30 border-red-500/30 text-red-400/60 cursor-not-allowed line-through"
+                        : almocoBloqueado
+                        ? "bg-amber-950/25 border-amber-500/30 text-amber-300/60 cursor-not-allowed line-through"
                         : seqCheck.bloqueado
                         ? "bg-slate-900/40 border-slate-800 text-slate-500 cursor-not-allowed opacity-55"
                         : menosDe2h
@@ -1194,6 +1310,10 @@ export function AgendarEtapaModal({
                     {ocupado ? (
                       <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold uppercase text-red-400 no-underline">
                         <Lock className="w-2.5 h-2.5" /> Ocupado
+                      </span>
+                    ) : almoco ? (
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold uppercase text-amber-400 no-underline">
+                        <Lock className="w-2.5 h-2.5" /> Almoço
                       </span>
                     ) : seqCheck.bloqueado ? (
                       <span className="inline-flex items-center gap-0.5 text-[9px] font-sans font-bold uppercase text-indigo-300/80 no-underline" title={seqCheck.motivo}>
@@ -1241,6 +1361,22 @@ export function AgendarEtapaModal({
                 <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
                 <span>
                   Este horário conflita com um compromisso existente no calendário de {analista.nome}. Escolha outro horário.
+                </span>
+              </div>
+            )}
+
+            {horarioSelecionadoConflitaAlmoco && almocoAnalista && !validacaoDia.bloqueado && !horarioForaExpediente && (
+              <div className={clsx(
+                'p-2.5 rounded-lg border text-xs font-semibold flex items-start gap-2',
+                ehCliente
+                  ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+              )}>
+                <AlertCircle className={clsx('w-4 h-4 shrink-0 mt-0.5', ehCliente ? 'text-red-400' : 'text-amber-400')} />
+                <span>
+                  {ehCliente
+                    ? <>Horário indisponível: coincide com o horário de almoço do analista <strong>{analista.nome}</strong> (<strong>{almocoAnalista.inicioHM} às {almocoAnalista.fimHM}</strong>). Escolha outro horário.</>
+                    : <>Atenção: este horário coincide com o almoço cadastrado para o analista <strong>{analista.nome}</strong> (<strong>{almocoAnalista.inicioHM} às {almocoAnalista.fimHM}</strong>).</>}
                 </span>
               </div>
             )}
