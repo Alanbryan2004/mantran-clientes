@@ -7059,7 +7059,14 @@ export const api = {
   // `tiposCliente`: conjunto normalizado de 'SHOPEE' | 'NORMAL' | 'LEO'.
   // `resolvido=false` quando não foi possível identificar o cliente.
   async getModulosContratadosDoUsuario(
-    user: { implantacao_id?: string | null; cliente_email?: string | null; nome?: string | null } | null
+    user: {
+      implantacao_id?: string | null
+      cliente_email?: string | null
+      email_corporativo?: string | null
+      email_pessoal?: string | null
+      login?: string | null
+      nome?: string | null
+    } | null
   ): Promise<{ resolvido: boolean; modulos: string[]; tiposCliente: TipoClienteAcademia[] }> {
     const clienteIds = new Set<string>()
     const leoEmpresaIds = new Set<string>()
@@ -7080,11 +7087,21 @@ export const api = {
         tiposCliente.add('LEO')
       } else if (t === 'SHOPEE') {
         tiposCliente.add('SHOPEE')
+        // Todo cliente Shopee utiliza o pacote base Shopee / E-commerce / Operação
         extras.add('Shopee')
+        extras.add('E-commerce')
+        extras.add('Operação')
       } else if (t) {
         tiposCliente.add('NORMAL')
       }
     }
+
+    const emailCandidato = (
+      user?.cliente_email ||
+      user?.email_corporativo ||
+      user?.email_pessoal ||
+      (user?.login && user.login.includes('@') ? user.login : '')
+    ).trim().toLowerCase()
 
     try {
       if (user?.implantacao_id) {
@@ -7097,12 +7114,11 @@ export const api = {
         const cliTipo = (data as any)?.clientes?.tipo
         registrarTipoRaw(cliTipo || data?.tipo_cliente, (data as any)?.bases)
         if (Array.isArray(data?.modulos_normal)) modulosImplantacao = data.modulos_normal
-      } else if (user?.cliente_email) {
-        const email = user.cliente_email.trim().toLowerCase()
+      } else if (emailCandidato) {
         const { data: contatos } = await supabase
           .from('ticket_contatos')
           .select('empresa_id, empresa_nome')
-          .or(`email.ilike.${email},email_secundario.ilike.${email}`)
+          .or(`email.ilike.${emailCandidato},email_secundario.ilike.${emailCandidato}`)
         for (const ct of contatos || []) {
           if (ct.empresa_id) {
             clienteIds.add(ct.empresa_id)
@@ -7137,7 +7153,7 @@ export const api = {
 
     const idsCli = [...clienteIds]
     const idsLeo = [...leoEmpresaIds]
-    const nomes = new Set<string>(extras)
+    const nomes = new Set<string>()
     let encontrouEmpresa = false
 
     try {
@@ -7164,8 +7180,20 @@ export const api = {
       return { resolvido: false, modulos: [...extras], tiposCliente: [] }
     }
 
-    // Cliente sem nenhum módulo cadastrado: usa os escolhidos na implantação
-    if (nomes.size === extras.size) modulosImplantacao.forEach(m => nomes.add(String(m)))
+    // Mescla extras DEPOIS de registrarTipoRaw (ex.: Shopee / E-commerce / Operação para clientes SHOPEE)
+    extras.forEach(m => nomes.add(m))
+
+    // Verifica se há módulos funcionais cadastrados (ignora flag técnica 'MantranWeb')
+    const modulosFuncionais = [...nomes].filter(m => m.trim().toLowerCase() !== 'mantranweb')
+    if (modulosFuncionais.length === 0) {
+      if (modulosImplantacao.length > 0) {
+        modulosImplantacao.forEach(m => nomes.add(String(m)))
+      } else {
+        // Cliente sem módulos funcionais cadastrados: garante ao menos o módulo base Operação
+        nomes.add('Operação')
+      }
+    }
+
     // Se encontrou empresa em clientes mas tipo veio nulo, considera NORMAL
     if (tiposCliente.size === 0 && encontrouEmpresa) tiposCliente.add('NORMAL')
 
