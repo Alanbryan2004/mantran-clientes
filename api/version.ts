@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 
 const APP_VERSION = {
-  "version": "2026.12.12-085016",
-  "buildTime": "2026-12-12T11:50:16.375Z"
+  "version": "2026.12.14-125403",
+  "buildTime": "2026-12-14T15:54:03.571Z"
 }
 
 export default function handler(req: VercelRequest, res: VercelResponse) {

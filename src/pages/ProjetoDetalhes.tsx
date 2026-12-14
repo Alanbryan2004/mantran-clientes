@@ -35,6 +35,7 @@ const getProgressTextColor = (progress: number) => {
 // Classe de cor da célula de status conforme o valor (serve para STATUS e STATUS_SN)
 const statusCellClass = (valor: string): string => {
   if (valor === 'OK' || valor === 'SIM') return 'bg-green-500/10 text-green-400 border-green-500/30'
+  if (valor === 'EM ANDAMENTO') return 'bg-sky-500/10 text-sky-400 border-sky-500/30'
   if (valor === 'PENDENTE' || valor === 'NÃO') return 'bg-amber-500/10 text-amber-400 border-amber-500/30'
   if (valor === 'ERRO') return 'bg-red-500/10 text-red-400 border-red-500/30'
   return 'bg-slate-800/80 text-slate-400'
@@ -834,6 +835,7 @@ export function ProjetoDetalhes() {
             >
               <option value="TODOS" className="bg-slate-900 text-white">Todos os Status</option>
               <option value="OK" className="bg-slate-900 text-green-400">OK</option>
+              <option value="EM ANDAMENTO" className="bg-slate-900 text-sky-400">EM ANDAMENTO</option>
               <option value="SIM" className="bg-slate-900 text-green-400">SIM</option>
               <option value="PENDENTE" className="bg-slate-900 text-amber-400">PENDENTE</option>
               <option value="NÃO" className="bg-slate-900 text-amber-400">NÃO</option>
@@ -976,12 +978,13 @@ export function ProjetoDetalhes() {
                                   value={valor}
                                   disabled={isReadOnlyUser()}
                                   onChange={(e) => handleUpdateSubDado(base.id, col.id, 0, e.target.value)}
-                                  className={`input-field w-full max-w-[140px] py-1.5 px-2.5 text-xs font-bold border-transparent focus:border-brand-500 rounded-lg ${
+                                  className={`input-field w-full max-w-[165px] py-1.5 px-2.5 text-xs font-bold border-transparent focus:border-brand-500 rounded-lg ${
                                     isReadOnlyUser() ? 'cursor-default' : 'cursor-pointer'
                                   } ${statusCellClass(valor)}`}
                                 >
                                   <option value="" className="bg-slate-900 text-slate-400">EM BRANCO</option>
                                   <option value="OK" className="bg-slate-900 text-green-400">OK</option>
+                                  <option value="EM ANDAMENTO" className="bg-slate-900 text-sky-400">EM ANDAMENTO</option>
                                   <option value="PENDENTE" className="bg-slate-900 text-amber-400">PENDENTE</option>
                                   <option value="ERRO" className="bg-slate-900 text-red-400">ERRO</option>
                                 </select>
@@ -1072,12 +1075,13 @@ export function ProjetoDetalhes() {
                                       value={valor}
                                       disabled={isReadOnlyUser()}
                                       onChange={(e) => handleUpdateSubDado(base.id, col.id, subIndex, e.target.value)}
-                                      className={`input-field w-full max-w-[140px] py-1.5 px-2.5 text-xs font-bold border-transparent focus:border-brand-500 rounded-lg ${
+                                      className={`input-field w-full max-w-[165px] py-1.5 px-2.5 text-xs font-bold border-transparent focus:border-brand-500 rounded-lg ${
                                         isReadOnlyUser() ? 'cursor-default' : 'cursor-pointer'
                                       } ${statusCellClass(valor)}`}
                                     >
                                       <option value="" className="bg-slate-900 text-slate-400">EM BRANCO</option>
                                       <option value="OK" className="bg-slate-900 text-green-400">OK</option>
+                                      <option value="EM ANDAMENTO" className="bg-slate-900 text-sky-400">EM ANDAMENTO</option>
                                       <option value="PENDENTE" className="bg-slate-900 text-amber-400">PENDENTE</option>
                                       <option value="ERRO" className="bg-slate-900 text-red-400">ERRO</option>
                                     </select>

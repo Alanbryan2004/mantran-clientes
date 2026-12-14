@@ -316,7 +316,7 @@ export function EditarProjetoModal({ isOpen, onClose, projetoId, onSuccess }: Ed
                           onChange={e => handleChangeColuna(col.id, 'tipo', e.target.value)}
                           className="input-field py-1.5 px-2.5 text-xs w-full bg-slate-800/80 border-slate-700 text-slate-200 cursor-pointer"
                         >
-                          <option value="STATUS">STATUS (OK/Pend./Erro)</option>
+                          <option value="STATUS">STATUS (OK/Andam./Pend./Erro)</option>
                           <option value="STATUS_SN">STATUS (Sim/Não)</option>
                           <option value="DATA">DATA</option>
                           <option value="TEXTO">TEXTO (1 por base)</option>

@@ -302,7 +302,7 @@ export function NovoProjetoModal({ isOpen, onClose, onSuccess }: NovoProjetoModa
                           onChange={e => handleChangeColuna(coluna.id, 'tipo', e.target.value as any)}
                           className="input-field w-full h-10 text-sm pr-8"
                         >
-                          <option value="STATUS">Status (OK/PENDENTE/ERRO)</option>
+                          <option value="STATUS">Status (OK/EM ANDAMENTO/PENDENTE/ERRO)</option>
                           <option value="STATUS_SN">Status (SIM/NÃO)</option>
                           <option value="DATA">Data (DD/MM/AAAA)</option>
                           <option value="TEXTO">Texto Curto (1 por base)</option>
