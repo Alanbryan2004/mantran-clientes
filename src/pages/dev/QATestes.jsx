@@ -28,6 +28,7 @@ import {
   Maximize2,
   X,
   FlaskConical,
+  Layers,
   Code2,
   ArrowRightLeft
 } from "lucide-react";
@@ -140,6 +141,7 @@ export default function QATestes() {
   // Filtros
   const [buscaTela, setBuscaTela] = useState("");
   const [buscaTecnico, setBuscaTecnico] = useState("");
+  const [filtroModulo, setFiltroModulo] = useState("");
   const [filtroStatus, setFiltroStatus] = useState("TODOS");
   const [apenasMinhasHomologacoes, setApenasMinhasHomologacoes] = useState(false);
   const [apenasMinhasTelasTecnico, setApenasMinhasTelasTecnico] = useState(false);
@@ -643,25 +645,39 @@ export default function QATestes() {
     return { total: telas.length, aprovados, reprovados, pendentes, semCenarios };
   }, [telas, cenarios]);
 
+  // Opções únicas de módulo presentes nas telas carregadas
+  const opcoesFiltroModulos = useMemo(() => {
+    const mapa = new Map();
+    for (const t of telas || []) {
+      const m = (t.modulo || "").trim();
+      if (!m) continue;
+      const lower = m.toLowerCase();
+      if (!mapa.has(lower)) mapa.set(lower, m);
+    }
+    return Array.from(mapa.values()).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  }, [telas]);
+
   // Lista filtrada
   const telasFiltradas = useMemo(() => {
     const qTec = buscaTecnico.trim().toLowerCase();
     const tecSelecionado = buscaTecnico
       ? opcoesFiltroTecnicos.find((o) => o.nome.toLowerCase() === qTec)
       : null;
+    const qMod = filtroModulo.trim().toLowerCase();
 
     return telas.filter((t) => {
       const matchTela = t.tela.toLowerCase().includes(buscaTela.toLowerCase());
       const matchTecnico = !buscaTecnico
         || (tecSelecionado?.id && (t.tecnicos_ids || []).includes(tecSelecionado.id))
         || (t.tecnico || "").toLowerCase().includes(qTec);
+      const matchModulo = !qMod || (t.modulo || "").trim().toLowerCase() === qMod;
       const { status } = calcularStatusTela(t.tela);
       const matchStatus = filtroStatus === "TODOS" || status === filtroStatus;
       const matchQa = apenasMinhasHomologacoes ? souOQaDaTela(t.tela) : true;
       const matchMeuTecnico = apenasMinhasTelasTecnico ? souOTecnicoDaTela(t) : true;
-      return matchTela && matchTecnico && matchStatus && matchQa && matchMeuTecnico;
+      return matchTela && matchTecnico && matchModulo && matchStatus && matchQa && matchMeuTecnico;
     });
-  }, [telas, cenarios, opcoesFiltroTecnicos, buscaTela, buscaTecnico, filtroStatus, apenasMinhasHomologacoes, apenasMinhasTelasTecnico, user]);
+  }, [telas, cenarios, opcoesFiltroTecnicos, buscaTela, buscaTecnico, filtroModulo, filtroStatus, apenasMinhasHomologacoes, apenasMinhasTelasTecnico, user]);
 
   // Tela atualmente selecionada para a VISÃO DE DETALHE (separada da lista).
   // telaExpandida guarda o NOME da tela; aqui resolvemos o objeto completo.
@@ -1228,6 +1244,7 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                 onClick={() => {
                   setBuscaTela("");
                   setBuscaTecnico("");
+                  setFiltroModulo("");
                   setApenasMinhasHomologacoes(false);
                   setApenasMinhasTelasTecnico(false);
                   setFiltroStatus("SEM_CENARIOS");
@@ -1277,6 +1294,22 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
               </div>
 
               <div style={styles.filterGroup}>
+                <Layers size={16} color="#6b7280" />
+                <select
+                  value={filtroModulo}
+                  onChange={(e) => setFiltroModulo(e.target.value)}
+                  style={styles.selectFilter}
+                >
+                  <option value="">Todos os Módulos</option>
+                  {opcoesFiltroModulos.map((mod) => (
+                    <option key={mod} value={mod}>
+                      {mod}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={styles.filterGroup}>
                 <ShieldCheck size={16} color="#6b7280" />
                 <select
                   value={filtroStatus}
@@ -1285,6 +1318,7 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                     if (novoStatus === "SEM_CENARIOS") {
                       setBuscaTela("");
                       setBuscaTecnico("");
+                      setFiltroModulo("");
                       setApenasMinhasHomologacoes(false);
                       setApenasMinhasTelasTecnico(false);
                     }
@@ -1342,11 +1376,12 @@ GRANT ALL ON TABLE public.qa_cenarios TO service_role;`;
                 {apenasMinhasHomologacoes ? "Minhas Homologações" : "Todas as Homologações"}
               </button>
 
-              {(buscaTela || buscaTecnico || filtroStatus !== "TODOS" || apenasMinhasHomologacoes || apenasMinhasTelasTecnico) && (
+              {(buscaTela || buscaTecnico || filtroModulo || filtroStatus !== "TODOS" || apenasMinhasHomologacoes || apenasMinhasTelasTecnico) && (
                 <button
                   onClick={() => {
                     setBuscaTela("");
                     setBuscaTecnico("");
+                    setFiltroModulo("");
                     setFiltroStatus("TODOS");
                     setApenasMinhasHomologacoes(false);
                     setApenasMinhasTelasTecnico(false);
