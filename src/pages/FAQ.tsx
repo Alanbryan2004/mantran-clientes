@@ -9,6 +9,12 @@ import {
 import { api, type FaqCategoria, type FaqProcedimento, type FaqPasso, type FaqBotao } from '../lib/api'
 import { getLoggedUser, canEditFaq, isFuncionarioUser } from '../lib/auth'
 import { registrarVisualizacaoFaq } from '../lib/analytics'
+import {
+  gerarMarkdownProcedimento,
+  gerarMarkdownBaseCompleta,
+  baixarArquivoMarkdown,
+  slugifyFaqMd,
+} from '../lib/faqMarkdown'
 import clsx from 'clsx'
 
 // Renderiza texto do passo permitindo apenas <b>/<strong> (resto escapado).
@@ -258,6 +264,8 @@ export function FAQ() {
   const [modalCategoria, setModalCategoria] = useState<FaqCategoria | 'novo' | null>(null)
   const [modalProc, setModalProc] = useState<FaqProcedimento | { novo: true; categoria_id: string; dadosImportados?: any } | null>(null)
   const [modalImportar, setModalImportar] = useState(false)
+  const [modalMdAberto, setModalMdAberto] = useState(false)
+  const [mdCopiado, setMdCopiado] = useState(false)
 
   async function carregar() {
     setLoading(true)
@@ -334,6 +342,54 @@ export function FAQ() {
     }
     return lista
   }, [procSelecionado, isManualImportacaoFatura])
+
+  const categoriaDoProcSelecionado = useMemo(
+    () => (procSelecionado ? categorias.find(c => c.id === procSelecionado.categoria_id) || null : null),
+    [categorias, procSelecionado]
+  )
+
+  const markdownDoProc = useMemo(() => {
+    if (!procSelecionado) return ''
+    return gerarMarkdownProcedimento(
+      procSelecionado,
+      categoriaDoProcSelecionado,
+      botoesDoProc.map(b => ({ label: b.label, href: b.href }))
+    )
+  }, [procSelecionado, categoriaDoProcSelecionado, botoesDoProc])
+
+  const handleCopiarMarkdown = async () => {
+    if (!markdownDoProc) return
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(markdownDoProc)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = markdownDoProc
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      setMdCopiado(true)
+      setTimeout(() => setMdCopiado(false), 2500)
+    } catch (err) {
+      console.error('Falha ao copiar Markdown:', err)
+    }
+  }
+
+  const handleBaixarMarkdownProc = () => {
+    if (!procSelecionado || !markdownDoProc) return
+    const nome = `${slugifyFaqMd(procSelecionado.titulo) || 'manual-faq'}.md`
+    baixarArquivoMarkdown(markdownDoProc, nome)
+  }
+
+  const handleExportarBaseMarkdown = () => {
+    if (categorias.length === 0) return
+    const conteudo = gerarMarkdownBaseCompleta(categorias)
+    baixarArquivoMarkdown(conteudo, 'base-conhecimento-faq-mantran.md')
+  }
 
   // Sincroniza o procedimento selecionado a partir da URL (/faq/SLUG ou ?p=ID ou ?manual=slug/titulo)
   useEffect(() => {
@@ -479,21 +535,35 @@ export function FAQ() {
             <p className="text-[11px] sm:text-xs text-slate-500">Procedimentos passo a passo. Busque ou escolha um item ao lado.</p>
           </div>
         </div>
-        {podeEditar && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setModalImportar(true)}
-              className="shrink-0 py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-brand-50 border border-brand-200 text-brand-700 hover:bg-brand-100 hover:border-brand-300 shadow-sm transition-colors cursor-pointer"
-              title="Importar manual ou tutorial em HTML com imagens"
-            >
-              <FileCode className="w-4 h-4 text-brand-600" /> <span className="hidden sm:inline">Importar HTML</span>
-            </button>
-            <button
-              onClick={() => setModalCategoria('novo')}
-              className="shrink-0 py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-white border border-slate-300 text-slate-700 hover:border-brand-400 hover:text-brand-600 shadow-sm transition-colors cursor-pointer"
-            >
-              <FolderPlus className="w-4 h-4" /> <span className="hidden sm:inline">Nova Seção</span>
-            </button>
+        {(ehFuncionario || podeEditar) && (
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {ehFuncionario && todosProcs.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportarBaseMarkdown}
+                className="shrink-0 py-2 px-3 sm:px-3.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-violet-50 border border-violet-200 text-violet-700 hover:bg-violet-100 hover:border-violet-300 shadow-sm transition-colors cursor-pointer"
+                title="Baixar toda a base de conhecimento do FAQ consolidada em um único arquivo .md para IA (Claude)"
+              >
+                <Sparkles className="w-4 h-4 text-violet-600" /> <span className="hidden sm:inline">Exportar Base .MD</span>
+              </button>
+            )}
+            {podeEditar && (
+              <>
+                <button
+                  onClick={() => setModalImportar(true)}
+                  className="shrink-0 py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-brand-50 border border-brand-200 text-brand-700 hover:bg-brand-100 hover:border-brand-300 shadow-sm transition-colors cursor-pointer"
+                  title="Importar manual ou tutorial em HTML com imagens"
+                >
+                  <FileCode className="w-4 h-4 text-brand-600" /> <span className="hidden sm:inline">Importar HTML</span>
+                </button>
+                <button
+                  onClick={() => setModalCategoria('novo')}
+                  className="shrink-0 py-2 px-3 sm:px-4 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold rounded-xl bg-white border border-slate-300 text-slate-700 hover:border-brand-400 hover:text-brand-600 shadow-sm transition-colors cursor-pointer"
+                >
+                  <FolderPlus className="w-4 h-4" /> <span className="hidden sm:inline">Nova Seção</span>
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -659,6 +729,17 @@ export function FAQ() {
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    {ehFuncionario && (
+                      <button
+                        type="button"
+                        onClick={() => { setMdCopiado(false); setModalMdAberto(true) }}
+                        className="py-1.5 px-3 flex items-center gap-1.5 text-xs font-bold rounded-lg border bg-violet-50 border-violet-200 text-violet-700 hover:bg-violet-100 hover:border-violet-300 transition-all cursor-pointer shadow-2xs"
+                        title="Gerar texto estruturado em Markdown (.md) deste manual para Base de Conhecimento / IA (Claude)"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-violet-600" />
+                        <span>Prompt .MD</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleCopiarLink}
@@ -787,6 +868,84 @@ export function FAQ() {
           onClose={() => setModalProc(null)}
           onSaved={async (procId) => { setModalProc(null); await carregar(); if (procId) selecionarProcedimento(procId) }}
         />
+      )}
+
+      {modalMdAberto && procSelecionado && (
+        <div
+          className="fixed inset-0 z-[10000] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setModalMdAberto(false)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-violet-100 border border-violet-200 text-violet-700 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-base font-black text-slate-900 truncate">
+                      Prompt .MD — Base de Conhecimento IA
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-violet-700 font-mono text-[11px] font-bold">
+                      {slugifyFaqMd(procSelecionado.titulo) || 'manual'}.md
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Estruturado com metadados YAML e passos limpos para ingestão no Claude / MantranWeb ({markdownDoProc.length.toLocaleString('pt-BR')} caracteres • ~{Math.max(1, Math.round(markdownDoProc.length / 4)).toLocaleString('pt-BR')} tokens).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalMdAberto(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 p-4 bg-slate-50/40 overflow-hidden flex flex-col">
+              <textarea
+                readOnly
+                value={markdownDoProc}
+                onFocus={e => e.target.select()}
+                className="flex-1 w-full min-h-[340px] p-4 rounded-xl bg-slate-950 text-slate-100 font-mono text-xs leading-relaxed border border-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/40 resize-none custom-scrollbar"
+              />
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-2 flex-wrap shrink-0">
+              <span className="text-[11px] text-slate-500">
+                Imagens em Base64 são omitidas automaticamente para economizar tokens da IA.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopiarMarkdown}
+                  className={clsx(
+                    'py-2 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer',
+                    mdCopiado
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:border-violet-400 hover:text-violet-700'
+                  )}
+                >
+                  {mdCopiado ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <FileText className="w-3.5 h-3.5" />}
+                  <span>{mdCopiado ? 'Markdown copiado!' : 'Copiar .MD'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBaixarMarkdownProc}
+                  className="py-2 px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white shadow-sm transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Baixar .md</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {modalImportar && (
