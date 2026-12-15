@@ -1,4 +1,4 @@
-import type { FaqCategoria, FaqProcedimento, FaqBotao } from './api'
+import type { FaqCategoria, FaqProcedimento, FaqBotao, AcademiaVideo, TipoClienteAcademia } from './api'
 
 const ORIGIN_PADRAO = 'https://mantran-clientes-five.vercel.app'
 
@@ -258,4 +258,120 @@ export function baixarArquivoMarkdown(conteudo: string, nomeArquivo: string): vo
   a.click()
   document.body.removeChild(a)
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const LABELS_TIPO_CLIENTE: Record<TipoClienteAcademia, string> = {
+  SHOPEE: 'Shopee',
+  NORMAL: 'Normais',
+  LEO: 'Léo Madeiras',
+}
+
+function formatarTiposClienteTexto(tipos?: TipoClienteAcademia[] | null): string {
+  const arr = (tipos || []).filter(Boolean)
+  if (arr.length === 0) return 'Todos os tipos de cliente (Shopee, Normais e Léo Madeiras)'
+  return arr.map(t => LABELS_TIPO_CLIENTE[t] || t).join(', ')
+}
+
+/**
+ * Gera o documento Markdown (.md) estruturado de UM vídeo de treinamento da Academia Mantran,
+ * otimizado para ingestão na Base de Conhecimento IA (Claude / MantranWeb).
+ */
+export function gerarMarkdownVideoAcademia(video: AcademiaVideo): string {
+  const slug = slugifyFaqMd(video.titulo)
+  const secao = (video.secao || '').trim()
+  const modulos = (video.modulos || []).map(m => m.trim()).filter(Boolean)
+  const tipos = (video.tipos_cliente || []).filter(Boolean)
+  const urlAcademia = `${getOrigin()}/academia/${slug}`
+  const urlYoutube = (video.youtube_url || '').trim() || (video.youtube_id ? `https://www.youtube.com/watch?v=${video.youtube_id}` : '')
+  const dataRef = (video.updated_at || video.created_at || '').slice(0, 10)
+
+  const linhas: string[] = [
+    '---',
+    `id: "${escaparYaml(video.id)}"`,
+    `slug: "${escaparYaml(slug)}"`,
+    `titulo: "${escaparYaml(video.titulo)}"`,
+    'tipo_conteudo: "video_treinamento"',
+    ...(secao ? [`secao: "${escaparYaml(secao)}"`] : []),
+    `modulos: [${modulos.map(m => `"${escaparYaml(m)}"`).join(', ')}]`,
+    `tipos_cliente: [${tipos.map(t => `"${escaparYaml(t)}"`).join(', ')}]`,
+    `url_academia: "${escaparYaml(urlAcademia)}"`,
+    ...(urlYoutube ? [`url_youtube: "${escaparYaml(urlYoutube)}"`] : []),
+    ...(dataRef ? [`atualizado_em: "${dataRef}"`] : []),
+    'sistema: "MantranWeb"',
+    'fonte: "Academia Mantran"',
+    '---',
+    '',
+    `# ${video.titulo.trim()}`,
+  ]
+
+  if (video.descricao?.trim()) {
+    linhas.push('', '## Sobre o treinamento', '', video.descricao.trim())
+  }
+
+  linhas.push('', '## Classificação e público-alvo', '')
+  if (secao) linhas.push(`- **Seção:** ${secao}`)
+  if (modulos.length > 0) linhas.push(`- **Módulos:** ${modulos.join(', ')}`)
+  linhas.push(`- **Clientes autorizados:** ${formatarTiposClienteTexto(tipos)}`)
+
+  if (tipos.length > 0) {
+    linhas.push(
+      '',
+      `> **Regra de recomendação para a IA:** recomende este vídeo **apenas** para clientes do tipo **${formatarTiposClienteTexto(tipos)}**. Não indique este treinamento para clientes de outros perfis.`
+    )
+  }
+
+  linhas.push('', '## Links oficiais do treinamento', '')
+  linhas.push(`- **Assistir na Academia Mantran:** ${urlAcademia}`)
+  if (urlYoutube) {
+    linhas.push(`- **Link direto no YouTube:** ${urlYoutube}`)
+  }
+  linhas.push('')
+
+  return linhas.join('\n')
+}
+
+/**
+ * Gera um único arquivo Markdown (.md) consolidando TODOS os vídeos da Academia Mantran,
+ * pronto para carga em lote na Base de Conhecimento IA (Claude / MantranWeb).
+ */
+export function gerarMarkdownBaseAcademia(videos: AcademiaVideo[]): string {
+  const hoje = new Date().toISOString().slice(0, 10)
+  const ordenados = [...videos].sort((a, b) => {
+    const sA = (a.secao || 'Outros').trim()
+    const sB = (b.secao || 'Outros').trim()
+    if (sA !== sB) return sA.localeCompare(sB, 'pt-BR')
+    return (a.ordem ?? 0) - (b.ordem ?? 0) || a.titulo.localeCompare(b.titulo, 'pt-BR')
+  })
+
+  const porSecao = new Map<string, AcademiaVideo[]>()
+  for (const v of ordenados) {
+    const sec = (v.secao || 'Geral').trim()
+    if (!porSecao.has(sec)) porSecao.set(sec, [])
+    porSecao.get(sec)!.push(v)
+  }
+
+  const header: string[] = [
+    '# Base de Conhecimento — Vídeos da Academia Mantran',
+    '',
+    `> Gerado automaticamente em ${hoje} • Total de vídeos: **${ordenados.length}**`,
+    '> Utilize este catálogo para recomendar vídeos de treinamento oficiais do MantranWeb aos usuários.',
+    '> Respeite rigorosamente o campo `tipos_cliente` de cada vídeo: nunca recomende vídeos exclusivos de um tipo de cliente (ex.: Léo Madeiras ou Shopee) para clientes de outro tipo.',
+    '',
+    '## Índice de Vídeos',
+    '',
+  ]
+
+  for (const [sec, lista] of porSecao.entries()) {
+    header.push(`### ${sec}`)
+    for (const v of lista) {
+      const tiposTxt = v.tipos_cliente?.length
+        ? ` [${v.tipos_cliente.map(t => LABELS_TIPO_CLIENTE[t] || t).join(', ')}]`
+        : ''
+      header.push(`- ${v.titulo}${tiposTxt} (\`${slugifyFaqMd(v.titulo)}\`)`)
+    }
+    header.push('')
+  }
+
+  const blocos = ordenados.map(v => gerarMarkdownVideoAcademia(v))
+  return `${header.join('\n')}\n---\n\n${blocos.join('\n\n---\n\n')}`
 }
